@@ -1,0 +1,24 @@
+[package]
+name = "ltr8-datetime"
+# No version is agreed, and nothing is published. The owner sets both.
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.85"
+description = "Dates, times and durations for Rust: read and write RFC 3339 and the durations cut from its Appendix A"
+license = "Apache-2.0"
+repository = "https://github.com/ltr8-io/ltr8-datetime-rust"
+readme = "README.md"
+keywords = ["datetime", "rfc3339", "duration", "date", "parser"]
+categories = ["date-and-time", "parser-implementations", "no-std"]
+include = ["/src/", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
+
+[dev-dependencies]
+# Reads the hub's conformance suite.
+serde_json = "1.0.30"
+
+[lints.rust]
+missing_debug_implementations = "deny"
+missing_docs = "deny"
+# The library forbids it in `src/lib.rs`. The one test that counts allocations allows it.
+unsafe_code = "deny"
