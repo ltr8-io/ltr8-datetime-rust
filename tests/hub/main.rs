@@ -953,8 +953,6 @@ fn byte_index(text: Option<&str>, octets: &[u8], index: usize) -> Result<usize, 
     }
 }
 
-const BOUNDS: [&str; 4] = ["min", "exclusive_min", "max", "exclusive_max"];
-
 fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
     let mut made = Options::default();
     let mut unspeakable = false;
@@ -1025,7 +1023,6 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
             }
         }
     }
-    debug_assert!(BOUNDS.len() == 4);
     if unspeakable {
         return Ok(Made::Unspeakable);
     }
@@ -1064,7 +1061,7 @@ fn bound(format: &str, text: &str) -> Result<Val, String> {
 /// format is a fault of the suite.
 fn parser_of(format: &str, options: &Options) -> Result<Result<Parser, BuildError>, String> {
     macro_rules! build {
-        ($builder:expr, $variant:ident, $kind:ident, $take:path) => {{
+        ($builder:expr, $take:path) => {{
             let mut builder = $builder;
             if let Some(text) = &options.min {
                 builder = builder.min(take!($take, bound(format, text)?));
@@ -1111,32 +1108,27 @@ fn parser_of(format: &str, options: &Options) -> Result<Result<Parser, BuildErro
     }
     Ok(match format {
         "date" => {
-            let builder = build!(DateParser::builder(), Date, Date, Val::Date);
+            let builder = build!(DateParser::builder(), Val::Date);
             builder.build().map(Parser::Date)
         }
         "time" => {
-            let mut builder = build!(OffsetTimeParser::builder(), Time, Time, Val::Time);
+            let mut builder = build!(OffsetTimeParser::builder(), Val::Time);
             digits!(builder);
             builder.build().map(Parser::Time)
         }
         "date-time" => {
-            let mut builder = build!(
-                OffsetDateTimeParser::builder(),
-                DateTime,
-                DateTime,
-                Val::DateTime
-            );
+            let mut builder = build!(OffsetDateTimeParser::builder(), Val::DateTime);
             digits!(builder);
             builder.build().map(Parser::DateTime)
         }
         "duration" => {
-            let mut builder = build!(DurationParser::builder(), Duration, Duration, Val::Duration);
+            let mut builder = build!(DurationParser::builder(), Val::Duration);
             digits!(builder);
             spans!(builder, Val::Duration);
             builder.build().map(Parser::Duration)
         }
         _ => {
-            let mut builder = build!(PeriodParser::builder(), Period, Period, Val::Period);
+            let mut builder = build!(PeriodParser::builder(), Val::Period);
             spans!(builder, Val::Period);
             builder.build().map(Parser::Period)
         }

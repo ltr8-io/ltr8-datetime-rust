@@ -180,7 +180,7 @@ fn a_read_holds_the_offset_as_written() {
     assert_eq!(at("10:00:00.5-00:00"), (0, true));
 }
 
-/// `==` compares what was written, and a hash agrees with it.
+/// `==` compares the fields, and a hash agrees with it.
 #[test]
 fn two_values_are_equal_where_what_was_written_is() {
     let equal = [
@@ -231,7 +231,7 @@ fn two_values_are_equal_where_what_was_written_is() {
     );
 }
 
-/// Two values that differ in what was written have two hashes for any one of the fields.
+/// Two values that differ in a field have two hashes for any one of the fields.
 #[test]
 fn a_hash_follows_every_field() {
     let base = date_time("2026-05-06T07:08:09.123456789+10:30");

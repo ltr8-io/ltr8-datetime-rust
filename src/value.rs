@@ -143,8 +143,9 @@ impl FromStr for Date {
 /// `-00:00`, which RFC 3339 section 4.3 gives to an unknown local offset, is 0 with
 /// [`unknown_offset`](Self::unknown_offset) true.
 ///
-/// `==` compares what was written: `10:00:00Z` and `11:00:00+01:00` are one time of day at UTC and
-/// two values, and so are `Z` and `-00:00`. So the type is not `Ord`, since its order is level for
+/// `==` compares the fields, so `Z`, `z` and `+00:00` are one value, and so are `.5` and `.50`.
+/// `10:00:00Z` and `11:00:00+01:00` are one time of day at UTC and two values, and so are `Z` and
+/// `-00:00`. So the type is not `Ord`, since its order is level for
 /// two that are not equal. [`cmp_utc`](Self::cmp_utc) is the order, and says that such a pair is
 /// level.
 ///
@@ -338,8 +339,8 @@ impl FromStr for OffsetTime {
 /// A date-time with its offset, a date, `T` and a time, as RFC 3339 section 5.6's `date-time`
 /// writes it.
 ///
-/// It is a [`Date`] and an [`OffsetTime`], as they were written, and does not change. `==` compares
-/// what was written, so two date-times of one instant may be two values, and the type is not `Ord`.
+/// It is a [`Date`] and an [`OffsetTime`], and does not change. `==` compares the fields, so two
+/// date-times of one instant may be two values, and the type is not `Ord`.
 /// [`cmp_instant`](Self::cmp_instant) is the order, by instant.
 ///
 /// ```
@@ -412,8 +413,8 @@ impl OffsetDateTime {
     ///
     /// Years 0000 to 9999 are 3.2 x 10^20 nanoseconds, which no 64 bits hold, so the count is an
     /// `i128`. The instant of a date-time may be before year 0000 or after year 9999, as
-    /// `0000-01-01T00:00:00+01:00` and `9999-12-31T23:59:59+00:00` less an offset are, and the
-    /// count holds those too.
+    /// `0000-01-01T00:00:00+01:00` and `9999-12-31T23:59:59-00:01` are, and the count holds
+    /// those too.
     #[must_use]
     pub const fn epoch_nanoseconds(&self) -> i128 {
         self.date.epoch_day() as i128 * NANOSECONDS_A_DAY + self.time.key_unwrapped()
@@ -462,11 +463,12 @@ impl FromStr for OffsetDateTime {
 
 /// An exact length of time, a signed count of nanoseconds, to 2^63 - 1 either side of zero.
 ///
-/// It is the duration of XML Schema 1.1 Part 2's `dayTimeDuration` and of RFC 3339 Appendix A's
-/// `duration`, with a sign, a fraction and a week alone. `PT60M` and `PT1H` are one value. Its text
-/// is in hours, minutes and seconds, the hours carrying every day and week, so `P3W` is written
-/// `PT504H`. A day is no unit of the library's: a calendar-aware reader adds a `D` as a wall-clock
-/// day, which across a change of daylight saving time is not 24 hours.
+/// It is the duration of XML Schema 1.1 Part 2's `dayTimeDuration`, which has the sign and the
+/// fraction already, with a week added, alone, as RFC 3339 Appendix A's `dur-week` has it. `PT60M`
+/// and `PT1H` are one value. Its text is in hours, minutes and seconds, the hours carrying every
+/// day and week, so `P3W` is written `PT504H`. A day is no unit of the library's: a calendar-aware
+/// reader adds a `D` as a wall-clock day, which across a change of daylight saving time is not 24
+/// hours.
 ///
 /// `i64::MIN` is no duration, so a duration and its negative are both in range.
 /// `core::time::Duration` has no negative, and [`TryFrom`] converts each way.

@@ -171,7 +171,7 @@ Each is easy to break silently; the test that holds it is named.
   `a_duration_is_made_within_2_to_the_63_less_one_either_side_of_zero`,
   `a_period_holds_any_i32_of_months`), and a value made from fields holds them and reads back from
   its text (`a_value_holds_the_fields_it_was_made_of_and_reads_back_from_its_text`).
-- **Two values are equal where what was written is**, with one hash
+- **Two values are equal where their fields are**, with one hash
   (`two_values_are_equal_where_what_was_written_is`, `a_hash_follows_every_field`), and the orders
   are the contract's: a time's by time of day at UTC, a date-time's by instant
   (`the_order_of_times_is_the_time_of_day_at_utc`,

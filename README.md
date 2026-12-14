@@ -1,10 +1,11 @@
 # ltr8-datetime-rust
 
 `ltr8-datetime` is a Rust library that reads and writes a date, a time with its offset, a date-time
-with its offset, a duration and a period, as [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339)
-writes the first three and as its appendix A writes the other two. It reads a text strictly and
-refuses it with a reason and a place. It has no dependency, needs no allocator or standard library,
-and uses no `unsafe`.
+with its offset, a duration and a period. The first three are
+[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339)'s. The duration is XML Schema 1.1 Part 2's
+`dayTimeDuration`, with RFC 3339 appendix A's `dur-week` added, and the period is its
+`yearMonthDuration`. It reads a text strictly and refuses it with a reason and a place. It has no
+dependency, needs no allocator or standard library, and uses no `unsafe`.
 
 It is the Rust port of the ltr8-datetime project, one library in several languages, whose hub is
 [ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime). The documentation of the ltr8
@@ -34,7 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(unknown.time().unknown_offset());
     assert_ne!(unknown, OffsetDateTime::parse("2026-12-15T09:30:00Z")?);
 
-    // Two values are equal where they were written alike. Two instants are compared by name.
+    // Two values are equal where their fields are, so `Z` and `-00:00` are two values. Two instants
+    // are compared by name.
     let a = OffsetDateTime::parse("2026-01-31T23:30:00-01:00")?;
     let b = OffsetDateTime::parse("2026-02-01T00:30:00Z")?;
     assert_ne!(a, b);
@@ -52,17 +54,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(refused, DateTimeError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
     assert_eq!(refused.to_string(), "a day that the month does not have, at byte 8");
 
-    // A parser limits what it reads: whole minutes of up to a day, and no more than 32 octets.
-    let day = Duration::parse("P1D")?;
+    // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 octets.
     let parser = DurationParser::builder()
         .max_length(32)
         .fraction_digits(0)
-        .max(day)
+        .min(Duration::parse("PT0S")?)
+        .max(Duration::parse("P1D")?)
         .build()?;
     assert!(parser.is_valid("PT90M"));
     assert!(matches!(
         parser.parse("P2D"),
         Err(SpanError::Constraint { constraint: Constraint::Max, .. })
+    ));
+    assert!(matches!(
+        parser.parse("-P9D"),
+        Err(SpanError::Constraint { constraint: Constraint::Min, .. })
     ));
     Ok(())
 }
@@ -119,11 +125,12 @@ Every type is `Copy`, `Eq` and `Hash`, and every constructor, parser and setter 
   second, is refused (`LeapSecond`), and a fraction of ten digits or more is refused
   (`FractionLength`) at its tenth digit.
 - **A date-time** is a date, `T` or `t`, and a time. A space or a text of a date alone is refused.
-- **A duration** is `[-]P` and `nW`, `nD`, `T`, `nH`, `nM`, `nS`, in that order, in whole numbers
-  but for the fraction of the seconds, which is of up to nine digits. Weeks and days count as 7 and
-  24 hours. It is written in hours, with the weeks and the days carried: `P3W` is `PT504H`, and zero
-  is `PT0S`. Its value is a number of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it
-  is refused (`Magnitude`) at the first digit of the component that passes it.
+- **A duration** is `[-]P` and either a week alone (`nW`) or an optional `nD` and an optional `T`
+  with `nH`, `nM` and `nS` in that order, in whole numbers but for the fraction of the seconds,
+  which is of up to nine digits. Weeks and days count as 7 and 24 hours. It is written in hours,
+  with the weeks and the days carried: `P3W` is `PT504H`, and zero is `PT0S`. Its value is a number
+  of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it is refused (`Magnitude`) at the
+  first digit of the component that passes it.
 - **A period** is `[-]P` and `nY`, `nM`, in that order, in whole numbers. Its value is a number of
   months, from -2^31 to 2^31 - 1, and a text past it is refused (`MonthsRange`). It is written as
   years and months, and zero is `P0M`.
@@ -133,21 +140,25 @@ fraction of too many digits, then the month, the day, the hour, the minute, the 
 hour and its minute. The library judges every octet itself and calls no function of the host that
 reads more than the standard does.
 
-**What the contract adds to RFC 3339.** Its grammar has no duration or period of its own for dates
-and times, and appendix A gives their forms. A duration here is the exact one, of time, and a period
-is of calendar months: a duration with a year or a month in it is no duration, and is a `Component`
-refusal. The order of two times is by time of day at UTC, modulo a day, and of two date-times by
-instant, which the offset can carry before year 0000 or past year 9999: `epoch_nanoseconds` is an
-`i128` for that.
+**Where the library parts from RFC 3339.** It refuses two things that the RFC admits: a leap second,
+whose example `1990-12-31T23:59:60Z` is the RFC's own (section 5.8), and a fraction of ten digits or
+more, which `time-secfrac` admits. Its duration and period are not the RFC's appendix A forms: that
+appendix's `duration` has no sign, no fraction and no `PT1H1S`, and its `period` is an interval
+between two points. A duration here is the exact one, of time, and a period is of calendar months: a
+duration with a year or a month in it is no duration, and is a `Component` refusal. The order of two
+times is by time of day at UTC, modulo a day, and of two date-times by instant, which the offset can
+carry before year 0000 or past year 9999: `epoch_nanoseconds` is an `i128` for that.
 
 ## What it refuses
 
 A refusal is a `DateTimeError` or a `SpanError`, with a reason and an index of bytes, or a
-constraint. The reasons of a date, time and date-time are `Digit`, `Separator`, `Offset`, `End`,
-`Trailing`, `FractionLength`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `LeapSecond`, `OffsetHour`
-and `OffsetMinute`. Those of a duration and a period are `Digit`, `Designator`, `Component`,
-`Order`, `End`, `Trailing`, `Empty`, `FractionLength`, `Magnitude` and `MonthsRange`. Their names
-and indexes are the same in every port, and the hub's cases hold them.
+constraint. A date, a time or a date-time has no length limit, so a refused one may be a text of any
+length, read to its end in time that grows with it. The reasons of a date, time and date-time are
+`Digit`, `Separator`, `Offset`, `End`, `Trailing`, `FractionLength`, `Month`, `Day`, `Hour`,
+`Minute`, `Second`, `LeapSecond`, `OffsetHour` and `OffsetMinute`. Those of a duration and a period
+are `Digit`, `Designator`, `Component`, `Order`, `End`, `Trailing`, `Empty`, `FractionLength`,
+`Magnitude` and `MonthsRange`. Their names and indexes are the same in every port, and the hub's
+cases hold them.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index and the option, and never the text, so it is safe to log. A refusal of an option holds no
@@ -171,7 +182,10 @@ of any size is refused at once, and a text of 1 GiB that a caller holds is never
 | `min_length` | a duration or period text of at least this many octets, 0 or more | any length |
 | `max_length` | a text of at most this many octets, 1 to 512 | 64 |
 | `fraction_digits` | a fraction of no more places than this, 0 to 9 | nine |
-| `min`, `exclusive_min`, `max`, `exclusive_max` | a value not before, after, or equal to a bound | any value |
+| `min` | a value at the bound or after it | any value |
+| `exclusive_min` | a value after the bound | any value |
+| `max` | a value at the bound or before it | any value |
+| `exclusive_max` | a value before the bound | any value |
 | `multiple_of` | a duration or a period that is a multiple of a positive step | any value |
 
 The options are judged in that order, a length before a fraction and a fraction before a bound, and
@@ -222,7 +236,7 @@ at about 2 ns an octet, and a text of the limit costs a microsecond. A fault fou
 number's end costs less, since a digit is added only once its component is known to be whole.
 
 **Memory.** None. A read, a refusal and a judgement make no allocation, which a test counts, and a
-value is 4 to 24 bytes: a date 4, a period 4, a duration 8, a time 16, a date-time 24 or less. A
+value is 4 to 16 bytes: a date 4, a period 4, a duration 8, a time 12, a date-time 16. A
 text is written to a buffer on the stack of 40 octets.
 
 ## Requirements
@@ -259,6 +273,12 @@ requests are not accepted here: the ports must answer alike, so a change is made
 across every port at once, from an issue at the hub, which a pull request to one port cannot do. The
 hub's [CONTRIBUTING.md](https://github.com/ltr8-io/ltr8-datetime/blob/main/CONTRIBUTING.md) gives
 the policy in full.
+
+## Origin
+
+`ltr8-datetime` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
+include dates, times and durations. It knows nothing of TSON and is useful without it. This port
+was written from the hub's documents and its conformance suite, and from the standards they cite.
 
 ## Licence
 

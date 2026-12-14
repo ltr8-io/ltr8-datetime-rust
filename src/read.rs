@@ -235,7 +235,8 @@ struct Sum {
 
 impl Sum {
     fn add(&mut self, value: u128, limit: u128, start: usize) {
-        if self.past.is_none() && self.total <= limit && self.total.saturating_add(value) > limit {
+        // Once the total is past the limit it stays past, so the first crossing is the only one.
+        if self.total <= limit && self.total.saturating_add(value) > limit {
             self.past = Some(start);
         }
         self.total = self.total.saturating_add(value);

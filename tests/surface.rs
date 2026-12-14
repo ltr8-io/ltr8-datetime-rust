@@ -63,13 +63,13 @@ fn the_exact_types_are_ordered_and_the_others_are_not() {
 #[test]
 fn each_size_is_small() {
     use core::mem::size_of;
-    assert!(size_of::<Date>() <= 4);
-    assert!(size_of::<OffsetTime>() <= 16);
-    assert!(size_of::<OffsetDateTime>() <= 24);
+    assert_eq!(size_of::<Date>(), 4);
+    assert_eq!(size_of::<OffsetTime>(), 12);
+    assert_eq!(size_of::<OffsetDateTime>(), 16);
     assert_eq!(size_of::<Duration>(), 8);
     assert_eq!(size_of::<Period>(), 4);
-    assert!(size_of::<DateTimeError>() <= 24);
-    assert!(size_of::<SpanError>() <= 24);
+    assert_eq!(size_of::<DateTimeError>(), 16);
+    assert_eq!(size_of::<SpanError>(), 16);
 }
 
 /// The manifest names no dependency, and the library holds the line that forbids `unsafe`.
@@ -77,23 +77,21 @@ fn each_size_is_small() {
 fn the_crate_depends_on_nothing_and_holds_no_unsafe() {
     let manifest =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
-    let mut section = "";
-    for line in manifest.lines() {
-        let line = line.trim();
+    // A table that names dependencies in any form is refused but the one of the dev-dependencies:
+    // `[dependencies.x]`, `[target.'cfg(unix)'.dependencies]` and `[build-dependencies]` alike.
+    for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
-            section = if line == "[dependencies]" {
-                "dependencies"
-            } else {
-                "other"
-            };
-        } else if section == "dependencies" {
             assert!(
-                line.is_empty() || line.starts_with('#'),
-                "a dependency: {line}"
+                !line.contains("dependencies") || line == "[dev-dependencies]",
+                "a table of dependencies: {line}"
             );
         }
+        assert!(
+            !line.starts_with("dependencies"),
+            "a key of dependencies: {line}"
+        );
     }
-    assert!(!manifest.contains("[build-dependencies]"));
+    assert!(manifest.contains("[dev-dependencies]"));
     let lib = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs")).unwrap();
     assert!(lib.lines().any(|line| line == "#![forbid(unsafe_code)]"));
     assert!(lib.lines().any(|line| line == "#![no_std]"));
@@ -106,9 +104,15 @@ fn the_crate_depends_on_nothing_and_holds_no_unsafe() {
             assert!(!code.contains("unsafe"), "{}: {line}", path.display());
         }
     }
+    // The lock lists the dev-dependencies too, so the one that reads the suite is the whole list.
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
-    // The library alone, and what the tests read the suite with.
-    assert!(lock.contains("name = \"ltr8-datetime\""));
+    let first = lock.find("name = \"ltr8-datetime\"").unwrap();
+    let block = &lock[first..];
+    let block = &block[..block.find("\n\n").unwrap_or(block.len())];
+    assert_eq!(
+        block,
+        "name = \"ltr8-datetime\"\nversion = \"0.0.0\"\ndependencies = [\n \"serde_json\",\n]"
+    );
 }
 
 /// The refusals, the reasons and the constraints are what a program may match on, and each holds

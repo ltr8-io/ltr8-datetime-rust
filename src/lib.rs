@@ -1,5 +1,6 @@
-//! Reads and writes the dates, times and durations of RFC 3339, and the durations and periods cut
-//! from its Appendix A as XML Schema 1.1 Part 2 cuts ISO 8601's duration.
+//! Reads and writes the dates and times of RFC 3339, and the durations and periods of XML Schema
+//! 1.1 Part 2 (`dayTimeDuration`, with RFC 3339 Appendix A's `dur-week` added, and
+//! `yearMonthDuration`).
 //!
 //! - [`Date`], [`OffsetTime`] and [`OffsetDateTime`] are a calendar date, a time of day with its
 //!   offset, and a date-time with its offset, as RFC 3339 section 5.6 writes them.

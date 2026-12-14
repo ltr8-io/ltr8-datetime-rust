@@ -7,7 +7,7 @@
 //!   most work: leading zeros that every digit of which is added, so that no digit is skipped.
 //! - `duration-512`, `period-512`: the same at the upper bound, 512 octets.
 //! - `duration-nines-512`, `period-nines-512`: 509 nines, refused for their magnitude;
-//!   `duration-mixed-512`: zeros before each of four parts.
+//!   `duration-mixed-512`: a text of 412 octets, 100 zeros before each of four parts.
 //! - `duration-parts`: `P1DT2H3M4.567890123S`, a text of every part, and `duration-large`:
 //!   `PT2562047H47M16.854775807S`, the greatest.
 //! - `fault-date-time`, `fault-duration-512`, `fault-period-512`: a fault at the last octet.
@@ -38,18 +38,30 @@ fn main() {
             "0".repeat(length - head.len() - tail.len())
         )
     };
+    let expected = expected(what);
     let (answer, nanos) = match what.as_str() {
         "date" => {
             let text = "2026-12-31";
-            run(2_000_000, || Date::parse(text), |a| format!("{a:?}"))
+            run(
+                expected,
+                2_000_000,
+                || Date::parse(text),
+                |a| format!("{a:?}"),
+            )
         }
         "time" => {
             let text = "23:59:59.999999999+23:59";
-            run(2_000_000, || OffsetTime::parse(text), |a| format!("{a:?}"))
+            run(
+                expected,
+                2_000_000,
+                || OffsetTime::parse(text),
+                |a| format!("{a:?}"),
+            )
         }
         "date-time" => {
             let text = "2026-12-31T23:59:59.999999999+23:59";
             run(
+                expected,
                 2_000_000,
                 || OffsetDateTime::parse(text),
                 |a| format!("{a:?}"),
@@ -58,6 +70,7 @@ fn main() {
         "date-time-short" => {
             let text = "2026-01-01T00:00:00Z";
             run(
+                expected,
                 2_000_000,
                 || OffsetDateTime::parse(text),
                 |a| format!("{a:?}"),
@@ -65,31 +78,61 @@ fn main() {
         }
         "duration" => {
             let text = zeros(64, "PT", "5S");
-            run(200_000, || Duration::parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                200_000,
+                || Duration::parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "period" => {
             let text = zeros(64, "P", "5M");
-            run(200_000, || Period::parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                200_000,
+                || Period::parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "duration-512" => {
             let text = zeros(512, "PT", "5S");
-            run(100_000, || duration_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || duration_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "period-512" => {
             let text = zeros(512, "P", "5M");
-            run(100_000, || period_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || period_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "duration-nines-512" => {
             // The sum passes its limit at the first digit, and the component is read to its end.
             let text = format!("PT{}S", "9".repeat(509));
-            run(100_000, || duration_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || duration_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "period-nines-512" => {
             let text = format!("P{}M", "9".repeat(510));
-            run(100_000, || period_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || period_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "duration-mixed-512" => {
-            // Zeros then a value at the greatest, in every part that takes digits.
+            // A hundred zeros before each of four parts, which is 412 octets.
             let text = format!(
                 "P{}1DT{}2H{}3M{}4.5S",
                 "0".repeat(100),
@@ -97,19 +140,35 @@ fn main() {
                 "0".repeat(100),
                 "0".repeat(100)
             );
-            run(100_000, || duration_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || duration_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "duration-parts" => {
             let text = "P1DT2H3M4.567890123S";
-            run(2_000_000, || Duration::parse(text), |a| format!("{a:?}"))
+            run(
+                expected,
+                2_000_000,
+                || Duration::parse(text),
+                |a| format!("{a:?}"),
+            )
         }
         "duration-large" => {
             let text = "PT2562047H47M16.854775807S";
-            run(2_000_000, || Duration::parse(text), |a| format!("{a:?}"))
+            run(
+                expected,
+                2_000_000,
+                || Duration::parse(text),
+                |a| format!("{a:?}"),
+            )
         }
         "fault-date-time" => {
             let text = "2026-12-31T23:59:59.999999999+23:5x";
             run(
+                expected,
                 2_000_000,
                 || OffsetDateTime::parse(text),
                 |a| format!("{a:?}"),
@@ -117,31 +176,66 @@ fn main() {
         }
         "fault-duration-512" => {
             let text = zeros(512, "PT", "5x");
-            run(100_000, || duration_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || duration_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "fault-period-512" => {
             let text = zeros(512, "P", "5x");
-            run(100_000, || period_512.parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                100_000,
+                || period_512.parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "refuse-length" => {
             let text = vec![0u8; 1 << 30];
-            run(2_000_000, || Duration::parse(&text), |a| format!("{a:?}"))
+            run(
+                expected,
+                2_000_000,
+                || Duration::parse(&text),
+                |a| format!("{a:?}"),
+            )
         }
         "write-date-time" => {
             let value = OffsetDateTime::parse("2026-12-31T23:59:59.999999999+23:59").unwrap();
-            run(2_000_000, || sink(&value), |a| format!("{a} octets"))
+            run(
+                expected,
+                2_000_000,
+                || sink(&value),
+                |a| format!("{a} octets"),
+            )
         }
         "write-duration" => {
             let value = Duration::parse("-PT2562047H47M16.854775807S").unwrap();
-            run(2_000_000, || sink(&value), |a| format!("{a} octets"))
+            run(
+                expected,
+                2_000_000,
+                || sink(&value),
+                |a| format!("{a} octets"),
+            )
         }
         "write-period" => {
             let value = Period::parse("-P178956970Y8M").unwrap();
-            run(2_000_000, || sink(&value), |a| format!("{a} octets"))
+            run(
+                expected,
+                2_000_000,
+                || sink(&value),
+                |a| format!("{a} octets"),
+            )
         }
         "instant" => {
             let value = OffsetDateTime::parse("2026-12-31T23:59:59.999999999+23:59").unwrap();
-            run(2_000_000, || value.epoch_nanoseconds(), |a| format!("{a}"))
+            run(
+                expected,
+                2_000_000,
+                || value.epoch_nanoseconds(),
+                |a| format!("{a}"),
+            )
         }
         other => panic!("{other} is no measure"),
     };
@@ -163,11 +257,21 @@ fn sink(value: &impl std::fmt::Display) -> usize {
 }
 
 /// The time of one call, the best of five runs of `turns` calls each. The answer is shown after
-/// the clock has stopped, and is of the last call, and the caller's closure is checked before it.
-fn run<T>(turns: u32, mut call: impl FnMut() -> T, show: impl Fn(&T) -> String) -> (String, f64) {
+/// the clock has stopped, and is of the last call. The first answer is compared with the one
+/// that is expected before the clock starts.
+fn run<T>(
+    expected: &str,
+    turns: u32,
+    mut call: impl FnMut() -> T,
+    show: impl Fn(&T) -> String,
+) -> (String, f64) {
     let mut best = f64::MAX;
     let mut last = None;
     let answer = show(&call());
+    assert_eq!(
+        answer, expected,
+        "the answer is not the one that was asked for"
+    );
     for _ in 0..5 {
         last = None;
         let start = Instant::now();
@@ -186,4 +290,42 @@ fn run<T>(turns: u32, mut call: impl FnMut() -> T, show: impl Fn(&T) -> String) 
         answer
     };
     (shown, best)
+}
+
+/// What each measure's call answers, written out and not taken from the call.
+fn expected(what: &str) -> &'static str {
+    match what {
+        "date" => "Ok(Date { year: 2026, month: 12, day: 31 })",
+        "time" => {
+            "Ok(OffsetTime { hour: 23, minute: 59, second: 59, nanosecond: 999999999, \
+             offset_minutes: 1439, unknown_offset: false })"
+        }
+        "date-time" => {
+            "Ok(OffsetDateTime { date: Date { year: 2026, month: 12, day: 31 }, time: OffsetTime { \
+             hour: 23, minute: 59, second: 59, nanosecond: 999999999, offset_minutes: 1439, \
+             unknown_offset: false } })"
+        }
+        "date-time-short" => {
+            "Ok(OffsetDateTime { date: Date { year: 2026, month: 1, day: 1 }, time: OffsetTime { \
+             hour: 0, minute: 0, second: 0, nanosecond: 0, offset_minutes: 0, \
+             unknown_offset: false } })"
+        }
+        "duration" | "duration-512" => "Ok(Duration { nanoseconds: 5000000000 })",
+        "period" | "period-512" => "Ok(Period { months: 5 })",
+        "duration-nines-512" => "Err(Syntax { reason: Magnitude, index: 2 })",
+        "period-nines-512" => "Err(Syntax { reason: MonthsRange, index: 1 })",
+        "duration-mixed-512" => "Ok(Duration { nanoseconds: 93784500000000 })",
+        "duration-parts" => "Ok(Duration { nanoseconds: 93784567890123 })",
+        "duration-large" => "Ok(Duration { nanoseconds: 9223372036854775807 })",
+        "fault-date-time" => "Err(Syntax { reason: Digit, index: 34 })",
+        "fault-duration-512" | "fault-period-512" => {
+            "Err(Syntax { reason: Designator, index: 511 })"
+        }
+        "refuse-length" => "Err(Constraint { constraint: MaxLength })",
+        "write-date-time" => "35 octets",
+        "write-duration" => "27 octets",
+        "write-period" => "14 octets",
+        "instant" => "1798675259999999999",
+        other => panic!("{other} is no measure"),
+    }
 }

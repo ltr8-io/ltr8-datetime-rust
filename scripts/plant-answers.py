@@ -27,6 +27,23 @@ FIELDS = {
     "period": ["months"],
 }  # fmt: skip
 
+ANY_VALUE = {
+    "date": {"year": 2026, "month": 1, "day": 1},
+    "time": {"hour": 1, "minute": 2, "second": 3, "nanosecond": 0, "offset_minutes": 0,
+             "unknown_offset": False},
+    "date-time": {"year": 2026, "month": 1, "day": 1, "hour": 1, "minute": 2, "second": 3,
+                  "nanosecond": 0, "offset_minutes": 0, "unknown_offset": False},
+    "duration": {"nanoseconds": "1"},
+    "period": {"months": 1},
+}  # fmt: skip
+ANY_TEXT = {
+    "date": "2026-01-01",
+    "time": "01:02:03Z",
+    "date-time": "2026-01-01T01:02:03Z",
+    "duration": "PT0.000000001S",
+    "period": "P1M",
+}
+
 DATE_TIME_REASONS = ["DIGIT", "SEPARATOR", "OFFSET", "END", "TRAILING", "MONTH", "DAY"]
 SPAN_REASONS = ["DIGIT", "DESIGNATOR", "COMPONENT", "ORDER", "END", "TRAILING", "EMPTY"]
 
@@ -142,6 +159,17 @@ def answers(loaded, tools):
             f"{fmt} accepted said to be refused",
             lambda c, fmt=fmt: c["format"] == fmt and plain(c) and accepted(c) and "input" in c,
             refused_instead,
+        )
+    for fmt in FORMATS:
+        def accepted_instead(case, fmt=fmt):
+            del case["refused"]
+            case["accepted"] = ANY_VALUE[fmt]
+            case["written"] = ANY_TEXT[fmt]
+
+        plant(
+            f"{fmt} refused said to be accepted",
+            lambda c, fmt=fmt: c["format"] == fmt and plain(c) and refusal(c) and "input" in c,
+            accepted_instead,
         )
     # A reason, with its index, of each format and of octets.
     for fmt in FORMATS:

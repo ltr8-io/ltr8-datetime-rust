@@ -15,7 +15,7 @@ use random::Random;
 
 // ---- Regular expressions over octets, by derivatives ----
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Class {
     Digit,
     One(u8),
@@ -34,7 +34,7 @@ impl Class {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Re {
     Void,
     Empty,
@@ -96,10 +96,23 @@ impl Re {
     }
 
     /// The octets that can come next.
+    ///
+    /// A state is derived once: the answer is kept by the state, so that a text that reaches the
+    /// same state again does not derive the 256 octets again.
     fn expected(&self) -> Vec<u8> {
-        (0..=255u8)
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+        thread_local! {
+            static KEPT: RefCell<HashMap<Re, Vec<u8>>> = RefCell::new(HashMap::new());
+        }
+        if let Some(kept) = KEPT.with(|kept| kept.borrow().get(self).cloned()) {
+            return kept;
+        }
+        let octets: Vec<u8> = (0..=255u8)
             .filter(|&octet| self.derive(octet) != Re::Void)
-            .collect()
+            .collect();
+        KEPT.with(|kept| kept.borrow_mut().insert(self.clone(), octets.clone()));
+        octets
     }
 }
 

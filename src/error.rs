@@ -98,8 +98,9 @@ pub enum SpanReason {
     /// A character where a designator or the `P` belongs, a lower-case one among them, and in a
     /// duration, after a day, anything but `T`. The index is that character.
     Designator,
-    /// A component the format does not hold: `Y` or `M` before a duration's `T`, or `W`, `D` or
-    /// `T` in a period. The index is that character.
+    /// A component the format does not hold: `Y` or `M` before a duration's `T`, or in a period a
+    /// `W` or `D` after digits, or a `T` where a component begins (`P3T` is a `Designator`). The
+    /// index is that character.
     Component,
     /// A designator out of order or repeated. The index is that designator.
     Order,
