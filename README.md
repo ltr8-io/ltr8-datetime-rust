@@ -1,14 +1,267 @@
 # ltr8-datetime-rust
 
-Dates, times and durations (RFC 3339) for Rust: read and write a date, a time, a date-time, a
-duration and a period.
+`ltr8-datetime` is a Rust library that reads and writes a date, a time with its offset, a date-time
+with its offset, a duration and a period, as [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339)
+writes the first three and as its appendix A writes the other two. It reads a text strictly and
+refuses it with a reason and a place. It has no dependency, needs no allocator or standard library,
+and uses no `unsafe`.
 
 It is the Rust port of the ltr8-datetime project, one library in several languages, whose hub is
 [ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime). The documentation of the ltr8
 libraries is published at https://ltr8.io.
 
-The library is not written yet, and nothing is released.
+Nothing is released yet.
+
+## Use
+
+```rust
+use ltr8_datetime::{
+    Constraint, Date, DateTimeError, DateTimeReason, Duration, DurationParser, OffsetDateTime,
+    Period, SpanError,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A date-time is read to its fields. The offset is kept as written, in minutes.
+    let moment = OffsetDateTime::parse("2026-12-15T09:30:00.25+10:00")?;
+    assert_eq!(moment.date(), Date::new(2026, 12, 15)?);
+    assert_eq!(moment.time().nanosecond(), 250_000_000);
+    assert_eq!(moment.time().offset_minutes(), 600);
+    // The text is written in the fewest digits, and `Z` where the offset is zero and known.
+    assert_eq!(OffsetDateTime::parse("2026-12-15T09:30:00.250000000z")?.to_string(),
+               "2026-12-15T09:30:00.25Z");
+    // `-00:00` is an offset that is not known, which `Z` is not, and which is a value of its own.
+    let unknown = OffsetDateTime::parse("2026-12-15T09:30:00-00:00")?;
+    assert!(unknown.time().unknown_offset());
+    assert_ne!(unknown, OffsetDateTime::parse("2026-12-15T09:30:00Z")?);
+
+    // Two values are equal where they were written alike. Two instants are compared by name.
+    let a = OffsetDateTime::parse("2026-01-31T23:30:00-01:00")?;
+    let b = OffsetDateTime::parse("2026-02-01T00:30:00Z")?;
+    assert_ne!(a, b);
+    assert_eq!(a.cmp_instant(&b), core::cmp::Ordering::Equal);
+    assert_eq!(a.epoch_nanoseconds(), b.epoch_nanoseconds());
+
+    // A duration is a signed count of nanoseconds, and a period a signed count of months.
+    assert_eq!(Duration::parse("P1DT30M")?.nanoseconds(), 88_200_000_000_000);
+    assert_eq!(Duration::parse("P3W")?.to_string(), "PT504H");
+    assert_eq!(Period::parse("P1Y6M")?.months(), 18);
+    assert_eq!(Period::parse("P18M")?.to_string(), "P1Y6M");
+
+    // A text that is refused has a reason and a byte index, and nothing of the text.
+    let refused = Date::parse("2026-02-30").unwrap_err();
+    assert!(matches!(refused, DateTimeError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
+    assert_eq!(refused.to_string(), "a day that the month does not have, at byte 8");
+
+    // A parser limits what it reads: whole minutes of up to a day, and no more than 32 octets.
+    let day = Duration::parse("P1D")?;
+    let parser = DurationParser::builder()
+        .max_length(32)
+        .fraction_digits(0)
+        .max(day)
+        .build()?;
+    assert!(parser.is_valid("PT90M"));
+    assert!(matches!(
+        parser.parse("P2D"),
+        Err(SpanError::Constraint { constraint: Constraint::Max, .. })
+    ));
+    Ok(())
+}
+```
+
+### The option a value breaks
+
+A refusal by an option holds no value, since a refusal holds nothing of the text. A program that
+wants the value reads with no option and asks the parser which option it breaks:
+
+```rust
+use ltr8_datetime::{Constraint, Date, DateParser};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let parser = DateParser::builder().min(Date::new(2026, 1, 1)?).build()?;
+    let date = Date::parse("2025-12-31")?;
+    assert_eq!(parser.violation(&date), Some(Constraint::Min));
+    Ok(())
+}
+```
+
+## The public surface
+
+| Item | What it is |
+|---|---|
+| `Date` | A calendar date, year 0000 to 9999. `new(year, month, day)`, `year()`, `month()`, `day()`, `Ord` |
+| `OffsetTime` | A time of day with its offset, in nanoseconds. `new(hour, minute, second, nanosecond, offset_minutes, unknown_offset)`, the fields by name, `cmp_utc(&other)` |
+| `OffsetDateTime` | A `Date` and an `OffsetTime`. `new(date, time)`, `date()`, `time()`, `epoch_nanoseconds()`, `cmp_instant(&other)` |
+| `Duration` | A signed length of time, to the nanosecond, up to 2^63 - 1 either way. `from_nanoseconds(n)`, `nanoseconds()`, `Ord` |
+| `Period` | A signed number of months, a whole `i32`. `from_months(n)`, `months()`, `Ord` |
+| `T::parse(text)`, `T::is_valid(text)`, `FromStr`, `Display` | On each of the five: the read with the default options, whether a text is one, and the text of a value |
+| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser`, each with `ANY`, `builder()` and a `...Builder` | A reader with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
+| `parser.parse(text)`, `parser.is_valid(text)`, `parser.violation(&value)` | The read, whether, and the option that a value breaks, or none |
+| `DateTimeError`, `DateTimeReason`, `SpanError`, `SpanReason`, `Constraint`, `RangeError`, `BuildError` | Why a text is refused, which option is broken, why a value cannot be made, and why options make no parser |
+
+A text is anything that gives its bytes, `T: AsRef<[u8]> + ?Sized`: a `str`, a `String`, or octets
+that are no UTF-8. An index counts bytes and stands before a character; a range of a larger text is
+read from a slice of it, and an index then counts from the slice's start. A read that answers
+nothing where it refuses is `parse(text).ok()`.
+
+Every value is a type of this library's own, since the host has none that holds all of them
+exactly: `std::time::Duration` has no negative, and none holds a period. `Duration` converts to and
+from `core::time::Duration` by `TryFrom`, which refuses what the other cannot hold. A time and a
+date-time are not `Ord`, since an order that agrees with `==` would put `Z` and `-00:00` apart and
+two instants that are one apart too; `cmp_utc` and `cmp_instant` are the orders of the contract.
+Every type is `Copy`, `Eq` and `Hash`, and every constructor, parser and setter is `const`, so a
+`static` holds a parser that uses every option.
+
+## What is read
+
+- **A date** is `YYYY-MM-DD` of the proleptic Gregorian calendar, the year 0000 a leap year.
+- **A time** is `hh:mm:ss`, a fraction of one to nine digits, and an offset: `Z` or `z`, or a sign
+  and `hh:mm`, to 23:59 either side. `-00:00` is an offset that is not known. A second of 60, a leap
+  second, is refused (`LeapSecond`), and a fraction of ten digits or more is refused
+  (`FractionLength`) at its tenth digit.
+- **A date-time** is a date, `T` or `t`, and a time. A space or a text of a date alone is refused.
+- **A duration** is `[-]P` and `nW`, `nD`, `T`, `nH`, `nM`, `nS`, in that order, in whole numbers
+  but for the fraction of the seconds, which is of up to nine digits. Weeks and days count as 7 and
+  24 hours. It is written in hours, with the weeks and the days carried: `P3W` is `PT504H`, and zero
+  is `PT0S`. Its value is a number of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it
+  is refused (`Magnitude`) at the first digit of the component that passes it.
+- **A period** is `[-]P` and `nY`, `nM`, in that order, in whole numbers. Its value is a number of
+  months, from -2^31 to 2^31 - 1, and a text past it is refused (`MonthsRange`). It is written as
+  years and months, and zero is `P0M`.
+
+The fields are judged left to right, and the first fault is the one given: the form, then a
+fraction of too many digits, then the month, the day, the hour, the minute, the second, the offset's
+hour and its minute. The library judges every octet itself and calls no function of the host that
+reads more than the standard does.
+
+**What the contract adds to RFC 3339.** Its grammar has no duration or period of its own for dates
+and times, and appendix A gives their forms. A duration here is the exact one, of time, and a period
+is of calendar months: a duration with a year or a month in it is no duration, and is a `Component`
+refusal. The order of two times is by time of day at UTC, modulo a day, and of two date-times by
+instant, which the offset can carry before year 0000 or past year 9999: `epoch_nanoseconds` is an
+`i128` for that.
+
+## What it refuses
+
+A refusal is a `DateTimeError` or a `SpanError`, with a reason and an index of bytes, or a
+constraint. The reasons of a date, time and date-time are `Digit`, `Separator`, `Offset`, `End`,
+`Trailing`, `FractionLength`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `LeapSecond`, `OffsetHour`
+and `OffsetMinute`. Those of a duration and a period are `Digit`, `Designator`, `Component`,
+`Order`, `End`, `Trailing`, `Empty`, `FractionLength`, `Magnitude` and `MonthsRange`. Their names
+and indexes are the same in every port, and the hub's cases hold them.
+
+**A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
+the index and the option, and never the text, so it is safe to log. A refusal of an option holds no
+value; `violation` judges one that a caller has. `DateTimeError`, `SpanError` and each reason are
+`#[non_exhaustive]`, so a `match` on one has an arm for the rest, and each is `Copy`.
+
+**A value that is made, and not read,** is refused by `RangeError` where a field is out of range: a
+day the month does not have, an hour of 24, an offset past 23:59, an unknown offset that is not
+zero, a second of 60, `i64::MIN` nanoseconds, which has no negative.
+
+## The limits
+
+A duration or a period of more than 64 octets of UTF-8 is refused before any octet of it is read,
+and a caller can raise the limit, to 512 at most. The limit is the library's, and no standard's: a
+text of more is a case for a parser of one's own. A date, a time and a date-time have a length of
+their form, and no limit to set. The length is judged from the length of the text alone, so a text
+of any size is refused at once, and a text of 1 GiB that a caller holds is never touched.
+
+| Option | Admits | Where it is not set |
+|---|---|---|
+| `min_length` | a duration or period text of at least this many octets, 0 or more | any length |
+| `max_length` | a text of at most this many octets, 1 to 512 | 64 |
+| `fraction_digits` | a fraction of no more places than this, 0 to 9 | nine |
+| `min`, `exclusive_min`, `max`, `exclusive_max` | a value not before, after, or equal to a bound | any value |
+| `multiple_of` | a duration or a period that is a multiple of a positive step | any value |
+
+The options are judged in that order, a length before a fraction and a fraction before a bound, and
+a bound before a step, and a text that is no duration or period is refused for that after its length
+and before any option on its value. A time is bound by its time of day at UTC, a date-time by its
+instant, a duration by its signed length and a period by its signed months. A multiple compares the
+magnitude, so `-PT10S` is a multiple of `PT5S`.
+
+Options make no parser where both `min` and `exclusive_min` or both `max` and `exclusive_max` are
+set, where the lower bound is above the upper or is level with it where either is exclusive, where
+`fraction_digits` is above 9, where `max_length` is 0 or above 512, where `min_length` is above
+`max_length`, set or by default, or where `multiple_of` is not above zero. `build()` then gives a
+`BuildError` that says which. Options that admit nothing make a parser. A `usize` cannot be below 0,
+so the options of a negative length that other ports refuse cannot be written.
+
+```rust
+use ltr8_datetime::PeriodParser;
+
+fn main() -> Result<(), ltr8_datetime::BuildError> {
+    // A period of at most 512 octets, past the default of 64.
+    let parser = PeriodParser::builder().max_length(512).build()?;
+    assert!(parser.is_valid("P1Y"));
+    Ok(())
+}
+```
+
+## How much it costs
+
+Measured with `examples/measure.rs`, in release mode, on an Apple M-series laptop, over many calls,
+the best of five runs, with the answer checked before the clock starts and only the call timed.
+
+| Call | Text | Time |
+|---|---|---|
+| a read | a date, `2026-12-31` | 7 ns |
+| a read | a date-time, `2026-12-31T23:59:59.999999999+23:59` | 24 ns |
+| a read | a duration of every part, `P1DT2H3M4.567890123S` | 26 ns |
+| a read | the greatest duration, `PT2562047H47M16.854775807S` | 30 ns |
+| a read | a duration or a period of 64 octets, led by zeros | 125 ns |
+| a read, the dearest | a duration or a period of 512 octets, led by zeros | 1.1 µs |
+| a refusal | a date-time, the fault at its last octet | 11 ns |
+| a refusal | a duration of 512 octets, the fault at the last | 0.18 µs |
+| a refusal | 509 nines, for their magnitude | 1.1 µs |
+| a refusal for the length | a text of 1 GiB | 2 ns |
+| a write | a date-time, a duration, a period | 53, 30, 21 ns |
+
+The dearest text is a number of leading zeros: every digit is added to a sum that cannot overflow,
+at about 2 ns an octet, and a text of the limit costs a microsecond. A fault found before the
+number's end costs less, since a digit is added only once its component is known to be whole.
+
+**Memory.** None. A read, a refusal and a judgement make no allocation, which a test counts, and a
+value is 4 to 24 bytes: a date 4, a period 4, a duration 8, a time 16, a date-time 24 or less. A
+text is written to a buffer on the stack of 40 octets.
+
+## Requirements
+
+Rust 1.85 or later, edition 2024. The crate is `#![no_std]`, needs no `alloc`, and has no
+dependency, which a test checks. It is not published, and has no version.
+
+## Building
+
+```sh
+./scripts/fetch-references.sh    # the conformance suite the tests read, from the hub
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo build --locked --target thumbv7m-none-eabi
+./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
+./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
+```
+
+The build for `thumbv7m-none-eabi` needs `rustup target add thumbv7m-none-eabi`. The tests make a
+text of 1 GiB of zero bytes, which is never touched. The suite is read from the hub at the commit
+the script pins.
+
+## Issues and contributions
+
+Every port of the project answers the same questions, and the same version number means the same
+answers in each, but for the
+[differences the hub lists](https://github.com/ltr8-io/ltr8-datetime/blob/main/docs/differences.md).
+
+A problem with this library, or with the project, is reported at the hub's
+[issues](https://github.com/ltr8-io/ltr8-datetime/issues), whichever port it concerns. Pull
+requests are not accepted here: the ports must answer alike, so a change is made by the project
+across every port at once, from an issue at the hub, which a pull request to one port cannot do. The
+hub's [CONTRIBUTING.md](https://github.com/ltr8-io/ltr8-datetime/blob/main/CONTRIBUTING.md) gives
+the policy in full.
 
 ## Licence
 
-Apache-2.0. See [`LICENSE`](LICENSE).
+Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
+
+Apache License 2.0; see [LICENSE](LICENSE).

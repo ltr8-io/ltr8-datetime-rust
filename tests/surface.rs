@@ -1,0 +1,196 @@
+//! What the crate promises of its types: they are `Copy`, `Eq`, `Hash`, `Send` and `Sync`, they
+//! unwind safely, nothing of the time that is not exact is `Ord`, and the crate depends on nothing
+//! and holds no `unsafe`.
+
+use std::panic::{RefUnwindSafe, UnwindSafe};
+
+use ltr8_datetime::{
+    BuildError, Constraint, Date, DateParser, DateParserBuilder, DateTimeError, DateTimeReason,
+    Duration, DurationParser, DurationParserBuilder, OffsetDateTime, OffsetDateTimeParser,
+    OffsetDateTimeParserBuilder, OffsetTime, OffsetTimeParser, OffsetTimeParserBuilder, Period,
+    PeriodParser, PeriodParserBuilder, RangeError, SpanError, SpanReason,
+};
+
+fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
+fn unwinds<T: UnwindSafe + RefUnwindSafe>() {}
+fn shown<T: core::fmt::Display + core::str::FromStr>() {}
+
+#[test]
+fn each_type_is_plain_data() {
+    plain::<Date>();
+    plain::<OffsetTime>();
+    plain::<OffsetDateTime>();
+    plain::<Duration>();
+    plain::<Period>();
+    plain::<DateParser>();
+    plain::<OffsetTimeParser>();
+    plain::<OffsetDateTimeParser>();
+    plain::<DurationParser>();
+    plain::<PeriodParser>();
+    plain::<DateParserBuilder>();
+    plain::<OffsetTimeParserBuilder>();
+    plain::<OffsetDateTimeParserBuilder>();
+    plain::<DurationParserBuilder>();
+    plain::<PeriodParserBuilder>();
+    plain::<DateTimeError>();
+    plain::<SpanError>();
+    plain::<DateTimeReason>();
+    plain::<SpanReason>();
+    plain::<Constraint>();
+    plain::<RangeError>();
+    plain::<BuildError>();
+    unwinds::<Date>();
+    unwinds::<OffsetDateTime>();
+    unwinds::<DurationParser>();
+    unwinds::<DateTimeError>();
+    shown::<Date>();
+    shown::<OffsetTime>();
+    shown::<OffsetDateTime>();
+    shown::<Duration>();
+    shown::<Period>();
+}
+
+#[test]
+fn the_exact_types_are_ordered_and_the_others_are_not() {
+    fn ord<T: Ord>() {}
+    ord::<Date>();
+    ord::<Duration>();
+    ord::<Period>();
+    // The time and the date-time have an order that `==` does not match, so they have a method
+    // and no `Ord`: a doctest on each type does not compile where it is asked for one.
+}
+
+#[test]
+fn each_size_is_small() {
+    use core::mem::size_of;
+    assert!(size_of::<Date>() <= 4);
+    assert!(size_of::<OffsetTime>() <= 16);
+    assert!(size_of::<OffsetDateTime>() <= 24);
+    assert_eq!(size_of::<Duration>(), 8);
+    assert_eq!(size_of::<Period>(), 4);
+    assert!(size_of::<DateTimeError>() <= 24);
+    assert!(size_of::<SpanError>() <= 24);
+}
+
+/// The manifest names no dependency, and the library holds the line that forbids `unsafe`.
+#[test]
+fn the_crate_depends_on_nothing_and_holds_no_unsafe() {
+    let manifest =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    let mut section = "";
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = if line == "[dependencies]" {
+                "dependencies"
+            } else {
+                "other"
+            };
+        } else if section == "dependencies" {
+            assert!(
+                line.is_empty() || line.starts_with('#'),
+                "a dependency: {line}"
+            );
+        }
+    }
+    assert!(!manifest.contains("[build-dependencies]"));
+    let lib = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs")).unwrap();
+    assert!(lib.lines().any(|line| line == "#![forbid(unsafe_code)]"));
+    assert!(lib.lines().any(|line| line == "#![no_std]"));
+    // No file of the library holds the word, outside a comment.
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in text.lines() {
+            let code = line.split("//").next().unwrap().replace("unsafe_code", "");
+            assert!(!code.contains("unsafe"), "{}: {line}", path.display());
+        }
+    }
+    let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
+    // The library alone, and what the tests read the suite with.
+    assert!(lock.contains("name = \"ltr8-datetime\""));
+}
+
+/// The refusals, the reasons and the constraints are what a program may match on, and each holds
+/// the names the contract gives it.
+#[test]
+fn each_reason_is_one_of_those_the_contract_names() {
+    let reasons = [
+        DateTimeReason::Digit,
+        DateTimeReason::Separator,
+        DateTimeReason::Offset,
+        DateTimeReason::End,
+        DateTimeReason::Trailing,
+        DateTimeReason::FractionLength,
+        DateTimeReason::Month,
+        DateTimeReason::Day,
+        DateTimeReason::Hour,
+        DateTimeReason::Minute,
+        DateTimeReason::Second,
+        DateTimeReason::LeapSecond,
+        DateTimeReason::OffsetHour,
+        DateTimeReason::OffsetMinute,
+    ];
+    for (i, a) in reasons.iter().enumerate() {
+        for (j, b) in reasons.iter().enumerate() {
+            assert_eq!(a == b, i == j);
+        }
+    }
+    let spans = [
+        SpanReason::Digit,
+        SpanReason::Designator,
+        SpanReason::Component,
+        SpanReason::Order,
+        SpanReason::End,
+        SpanReason::Trailing,
+        SpanReason::Empty,
+        SpanReason::FractionLength,
+        SpanReason::Magnitude,
+        SpanReason::MonthsRange,
+    ];
+    for (i, a) in spans.iter().enumerate() {
+        for (j, b) in spans.iter().enumerate() {
+            assert_eq!(a == b, i == j);
+        }
+    }
+}
+
+/// `is_valid` agrees with `parse` on each of a table of texts, for each parser and each entry.
+#[test]
+fn is_valid_agrees_with_parse() {
+    for text in [
+        "",
+        "2026-01-01",
+        "2026-02-29",
+        "x",
+        "2026-01-01T",
+        "0000-02-29",
+        "9999-12-31",
+    ] {
+        assert_eq!(Date::is_valid(text), Date::parse(text).is_ok(), "{text:?}");
+        assert_eq!(DateParser::ANY.is_valid(text), Date::parse(text).is_ok());
+        assert_eq!(text.parse::<Date>().is_ok(), Date::parse(text).is_ok());
+    }
+    for text in [
+        "",
+        "PT0S",
+        "P1D",
+        "P1Y",
+        "-P1M",
+        "PT1.5S",
+        "PT",
+        "P",
+        "-PT0.000000001S",
+    ] {
+        assert_eq!(
+            Duration::is_valid(text),
+            Duration::parse(text).is_ok(),
+            "{text:?}"
+        );
+        assert_eq!(
+            Period::is_valid(text),
+            Period::parse(text).is_ok(),
+            "{text:?}"
+        );
+    }
+}
