@@ -278,7 +278,8 @@ the policy in full.
 
 `ltr8-datetime` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
 include dates, times and durations. It knows nothing of TSON and is useful without it. This port
-was written from the hub's documents and its conformance suite, and from the standards they cite.
+was written from the hub's documents and its conformance suite, and its answers were then checked
+against RFC 3339.
 
 ## Licence
 
