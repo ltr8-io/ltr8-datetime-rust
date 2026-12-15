@@ -358,12 +358,12 @@ fn a_range_is_held_to_its_own_length() {
 }
 
 /// A text of 1 GiB is refused for its size alone: it is made of zeros that no read touches, and
-/// the refusal is the one a 65 octet text gets. That no octet is touched is held by the time of
-/// the refusal, the one place a test of this library reads a clock: the library's count of code
-/// points runs about 0.3 ns an octet, so a read of the 1 GiB takes a tenth of a second at the
+/// the refusal is the one a 65 octet text gets. That the text is not read in full is held by the
+/// time of the refusal, the one place a test of this library reads a clock: the library's count of
+/// code points runs about 0.3 ns an octet, so a read of the 1 GiB takes a tenth of a second at the
 /// least, and a refusal from the length alone takes nanoseconds. The best of five refusals is held
 /// to 5 ms, a margin of twenty over the count and of a million over the refusal, which no load of
-/// the machine closes.
+/// the machine closes. A count that stops after 65 code points would pass it, and is no fault.
 #[test]
 fn a_text_of_any_size_is_refused_for_its_size_alone() {
     let text = vec![0u8; 1 << 30];
