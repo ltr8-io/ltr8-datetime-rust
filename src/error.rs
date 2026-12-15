@@ -7,7 +7,8 @@ use core::fmt;
 /// bytes. The form is judged from the left first, then the length of a fraction, then each field
 /// from the left, and the order of the variants is that order.
 ///
-/// A `match` that names every member is not complete, since a member can be added:
+/// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
+/// `match` that names every member is not complete:
 ///
 /// ```compile_fail,E0004
 /// use ltr8_datetime::DateTimeReason;
@@ -70,7 +71,8 @@ pub enum DateTimeReason {
 /// The index counts bytes. The form is judged from the left first, then the length of a fraction,
 /// then the magnitude.
 ///
-/// A `match` that names every member is not complete, since a member can be added:
+/// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
+/// `match` that names every member is not complete:
 ///
 /// ```compile_fail,E0004
 /// use ltr8_datetime::SpanReason;
@@ -123,7 +125,8 @@ pub enum SpanReason {
 
 /// The option that a text or a value breaks.
 ///
-/// A `match` that names every member is not complete, since a member can be added:
+/// A minor version may add a constraint; a caller that matches every one keeps a default arm. A
+/// `match` that names every member is not complete:
 ///
 /// ```compile_fail,E0004
 /// use ltr8_datetime::Constraint;
@@ -329,7 +332,8 @@ impl Error for SpanError {}
 /// It names the first field that is wrong, in the order the constructor takes them. It holds no
 /// value.
 ///
-/// A `match` that names every member is not complete, since a member can be added:
+/// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
+/// `match` that names every member is not complete:
 ///
 /// ```compile_fail,E0004
 /// use ltr8_datetime::RangeError;

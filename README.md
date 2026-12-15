@@ -163,7 +163,8 @@ cases hold them.
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index and the option, and never the text, so it is safe to log. A refusal of an option holds no
 value; `violation` judges one that a caller has. `DateTimeError`, `SpanError` and each reason are
-`#[non_exhaustive]`, so a `match` on one has an arm for the rest, and each is `Copy`.
+`#[non_exhaustive]`, and each is `Copy`. A minor version may add a reason or a constraint; a caller
+that matches every one keeps a default arm.
 
 **A value that is made, and not read,** is refused by `RangeError` where a field is out of range: a
 day the month does not have, an hour of 24, an offset past 23:59, an unknown offset that is not
