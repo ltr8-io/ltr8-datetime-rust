@@ -97,7 +97,7 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- - One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
+- One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
   only dev-dependency, at 1.0.30, the oldest that is tested (`scripts/test-lowest.sh`).
   `#![no_std]`, and `alloc` only through that dependency, whose crate has an unconditional `extern
   crate alloc`, and no unsafe code in the library, which `src/lib.rs` forbids by a line a test
@@ -133,13 +133,13 @@ Each is easy to break silently; the test that holds it is named.
   of the suite (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
-- - **The length is judged first, in code points**, and from the length of the text in octets alone
+- **The length is judged first, in code points**, and from the length of the text in octets alone
   where that settles it: a text of more than four times the maximum, or of fewer octets than the
   least, is refused unread, and one between is counted
   (`the_length_is_refused_whatever_else_is_wrong`, `the_length_is_counted_in_code_points`, a unit
-  test of `src/parser.rs`). That no octet of a text of 1 GiB is touched is held by the time of its
+  test of `src/parser.rs`). That a text of 1 GiB is not read in full is held by the time of its
   refusal, the one clock in a test (`a_text_of_any_size_is_refused_for_its_size_alone`).
-- - **The default maximum is 64 code points and the upper bound 512**, each read at its size and one
+- **The default maximum is 64 code points and the upper bound 512**, each read at its size and one
   more, through every read
   (`a_duration_or_a_period_of_64_code_points_is_read_and_one_more_is_refused`,
   `the_upper_bound_is_read_and_one_more_is_refused`), a character, and a maximal subpart of
