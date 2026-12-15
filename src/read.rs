@@ -1,5 +1,6 @@
 //! The judging of a text, in one pass over its octets. Nothing here is given a length to judge by:
-//! the length of a duration's or a period's text is judged by the parser, before any octet is read.
+//! the length of a duration's or a period's text is judged by the parser, before any octet is read
+//! here, and counted in code points where its length in octets does not settle it.
 //!
 //! A character beyond ASCII is never decoded. Each of its octets is beyond ASCII, so none matches
 //! anything the form holds, and the first is refused where the character stands.

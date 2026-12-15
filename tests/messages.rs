@@ -182,8 +182,14 @@ fn a_refusal_of_a_span_says_what_and_where() {
 #[test]
 fn a_refusal_of_an_option_names_it_and_holds_no_value() {
     let table = [
-        (Constraint::MinLength, "the text is shorter than min_length"),
-        (Constraint::MaxLength, "the text is longer than max_length"),
+        (
+            Constraint::MinLength,
+            "the text is shorter than min_length, counted in code points",
+        ),
+        (
+            Constraint::MaxLength,
+            "the text is longer than max_length, counted in code points",
+        ),
         (
             Constraint::FractionDigits,
             "the fraction has more places than fraction_digits",
@@ -336,10 +342,16 @@ fn a_refusal_for_a_length_or_a_character_holds_no_character_and_names_none() {
             !text.contains("U+") && !text.contains("\\x") && !text.contains("\\u"),
             "{text}"
         );
-        assert!(
-            !text.contains("ff") && !text.contains("FF") && !text.contains("e2"),
-            "{text}"
-        );
+        // No octet of the text, written as hexadecimal, stands as a word of its own.
+        for word in text.split(|c: char| !c.is_ascii_alphanumeric()) {
+            assert!(
+                ![
+                    "ff", "FF", "fe", "FE", "e2", "E2", "82", "ed", "ED", "a0", "A0", "80"
+                ]
+                .contains(&word),
+                "{text}"
+            );
+        }
     }
 }
 

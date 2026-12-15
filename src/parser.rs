@@ -428,14 +428,15 @@ parser! {
     /// | `max`, `exclusive_max` | a duration at or below the bound, or below it | any |
     /// | `multiple_of` | a duration whose magnitude is a whole multiple of the step | any |
     ///
-    /// The length is judged from the text's length alone, before any octet is read: a text of a
-    /// length the options refuse is refused for that, whatever else is wrong with it. The options
-    /// on the value are judged once the text is a duration, in the order of the table. A duration
-    /// is compared by its signed length. Options make no parser where `max_length` is 0 or above
-    /// 512, where `min_length` is above `max_length`, set or by default, where `fraction_digits` is
-    /// above 9, where `multiple_of` is zero or negative, where `min` and `exclusive_min` are both
-    /// set, or `max` and `exclusive_max`, or where the lower bound is after the upper, or at it
-    /// where either is exclusive.
+    /// The length is judged first, in code points: a text of more than four times `max_length` in
+    /// octets, or of fewer octets than `min_length`, is refused unread, and one between is counted.
+    /// A text of a length the options refuse is refused for that, whatever else is wrong with it.
+    /// The options on the value are judged once the text is a duration, in the order of the
+    /// table. A duration is compared by its signed length. Options make no parser where
+    /// `max_length` is 0 or above 512, where `min_length` is above `max_length`, set or by default,
+    /// where `fraction_digits` is above 9, where `multiple_of` is zero or negative, where `min` and
+    /// `exclusive_min` are both set, or `max` and `exclusive_max`, or where the lower bound is
+    /// after the upper, or at it where either is exclusive.
     DurationParser, DurationParserBuilder, Duration, SpanError, read::duration, true
 }
 
@@ -509,7 +510,8 @@ mod tests {
             ),
             (&options, ten.as_bytes(), None),
             (&options, eleven.as_bytes(), Some(Constraint::MaxLength)),
-            // Each maximal subpart of ill-formed octets is one: E2 82 is one, and ED A0 80 is three.
+            // Each maximal subpart of ill-formed octets is one: E2 82 is one, and ED A0 80 is
+            // three.
             (&options, b"\xe2\x82\xe2\x82\xe2\x82", None),
             (
                 &options,

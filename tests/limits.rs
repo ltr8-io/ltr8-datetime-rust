@@ -358,10 +358,40 @@ fn a_range_is_held_to_its_own_length() {
 }
 
 /// A text of 1 GiB is refused for its size alone: it is made of zeros that no read touches, and
-/// the refusal is the one a 65 octet text gets.
+/// the refusal is the one a 65 octet text gets. That no octet is touched is held by the time of
+/// the refusal, the one place a test of this library reads a clock: the library's count of code
+/// points runs about 0.3 ns an octet, so a read of the 1 GiB takes a tenth of a second at the
+/// least, and a refusal from the length alone takes nanoseconds. The best of five refusals is held
+/// to 5 ms, a margin of twenty over the count and of a million over the refusal, which no load of
+/// the machine closes.
 #[test]
 fn a_text_of_any_size_is_refused_for_its_size_alone() {
     let text = vec![0u8; 1 << 30];
+    for read in [
+        (|text: &[u8]| Duration::parse(text).is_err()) as fn(&[u8]) -> bool,
+        |text| Period::parse(text).is_err(),
+        |text| {
+            DurationParser::builder()
+                .max_length(512)
+                .build()
+                .unwrap()
+                .parse(text)
+                .is_err()
+        },
+    ] {
+        let best = (0..5)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert!(read(&text));
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(
+            best < std::time::Duration::from_millis(5),
+            "a text of 1 GiB took {best:?} to refuse: it was read"
+        );
+    }
     assert_eq!(
         constraint(&Duration::parse(&text).unwrap_err()),
         Constraint::MaxLength

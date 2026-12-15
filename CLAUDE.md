@@ -61,10 +61,10 @@ three times, and fails unless the reader fails and names each one: the hub's fou
 (`conformance/tools/ltr8cases.py plant`), one wrong answer of each member the reader compares, in
 each field of each value (`scripts/plant-answers.py`), and a fault of layout in two files. The
 reader's own tests are in `tests/hub/main.rs`.
-
-**Time is measured, and no test holds a clock.** `cargo build --release --example measure`, then
-`measure <what>`; the names are in the example. The README's figures are from it, and the dearest
-text is the duration of 512 octets led by zeros. Run it again before the figures are changed.
+**Time is measured, and one test alone holds a clock** (a text of 1 GiB is refused in under 5 ms).
+`cargo build --release --example measure`, then `measure <what>`; the names are in the example. The
+README's figures are from it, and the dearest text is the duration of 512 octets led by zeros. Run
+it again before the figures are changed.
 
 `Cargo.lock` is committed, so that a dependency's new version breaks no build here.
 
@@ -97,13 +97,12 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
+- - One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
   only dev-dependency, at 1.0.30, the oldest that is tested (`scripts/test-lowest.sh`).
-  `#![no_std]`, and `alloc` only through that dependency, whose crate has an unconditional
-  `extern crate alloc`, and no unsafe code in the library, which `src/lib.rs`
-  forbids by a line a test requires
-  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it elsewhere, and
-  `tests/allocations.rs` alone allows it, for an allocator that counts.
+  `#![no_std]`, and `alloc` only through that dependency, whose crate has an unconditional `extern
+  crate alloc`, and no unsafe code in the library, which `src/lib.rs` forbids by a line a test
+  requires (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it
+  elsewhere, and `tests/allocations.rs` alone allows it, for an allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
   comment says what.
@@ -134,15 +133,18 @@ Each is easy to break silently; the test that holds it is named.
   of the suite (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
-- **The length is judged first, from the length of the text alone**
-  (`the_length_is_refused_whatever_else_is_wrong`,
-  `the_length_is_counted_in_code_points`, a unit test of `src/parser.rs`, and
-  `a_text_of_any_size_is_refused_for_its_size_alone`).
-- **The default maximum is 64 code points and the upper bound 512**, each read at its size and one more,
-  through every read (`a_duration_or_a_period_of_64_code_points_is_read_and_one_more_is_refused`,
-  `the_upper_bound_is_read_and_one_more_is_refused`), a character, and a maximal subpart of ill-formed
-  octets, counted as one (`a_character_counts_one_code_point`), a range of a larger text held to its own length
-  (`a_range_is_held_to_its_own_length`), and a `min_length` read the same way
+- - **The length is judged first, in code points**, and from the length of the text in octets alone
+  where that settles it: a text of more than four times the maximum, or of fewer octets than the
+  least, is refused unread, and one between is counted
+  (`the_length_is_refused_whatever_else_is_wrong`, `the_length_is_counted_in_code_points`, a unit
+  test of `src/parser.rs`). That no octet of a text of 1 GiB is touched is held by the time of its
+  refusal, the one clock in a test (`a_text_of_any_size_is_refused_for_its_size_alone`).
+- - **The default maximum is 64 code points and the upper bound 512**, each read at its size and one
+  more, through every read
+  (`a_duration_or_a_period_of_64_code_points_is_read_and_one_more_is_refused`,
+  `the_upper_bound_is_read_and_one_more_is_refused`), a character, and a maximal subpart of
+  ill-formed octets, counted as one (`a_character_counts_one_code_point`), a range of a larger text
+  held to its own length (`a_range_is_held_to_its_own_length`), and a `min_length` read the same way
   (`a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
 - **Options that are not allowed make no parser, with the message that says which, and options that
   admit nothing do** (`options_that_are_not_allowed_make_no_parser`,

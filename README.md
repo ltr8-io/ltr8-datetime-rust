@@ -6,8 +6,8 @@ with its offset, a duration and a period. The first three are
 `dayTimeDuration`, with RFC 3339 appendix A's `dur-week` added, and the period is its
 `yearMonthDuration`. It reads a text strictly and refuses it with a reason and a place. It has one
 dependency, of the same family, `ltr8-unicode-units`, which counts a length in code points. It needs
-no standard library, but it needs `alloc` through that dependency, and so a global allocator in a
-`no_std` program. It uses no `unsafe`.
+no standard library, but it needs `alloc` through that dependency, and so a `no_std` program needs
+a global allocator. It uses no `unsafe`.
 
 It is the Rust port of the ltr8-datetime project, one library in several languages, whose hub is
 [ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime). The documentation of the ltr8
@@ -56,7 +56,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(refused, DateTimeError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
     assert_eq!(refused.to_string(), "a day that the month does not have, at byte 8");
 
-    // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 code points.
+    // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 code
+    // points.
     let parser = DurationParser::builder()
         .max_length(32)
         .fraction_digits(0)
@@ -235,7 +236,8 @@ the best of five runs, with the answer checked before the clock starts and only 
 | a refusal | a duration of 512 code points, the fault at the last | 0.19 µs |
 | a refusal | 509 nines, for their magnitude | 1.1 µs |
 | a refusal for the length | a text of 1 GiB | 2.5 ns |
-| a refusal for the length | a text of 256 octets, the most that is counted | 56 ns |
+| a refusal for the length | a text of 256 octets of ASCII, counted | 56 ns |
+| a refusal for the length | the dearest counted: 63 characters of four octets and `xyz`, 255 octets | 207 ns |
 | a write | a date-time, a duration, a period | 53, 30, 21 ns |
 
 The dearest text is a number of leading zeros: every digit is added to a sum that cannot overflow,
@@ -248,10 +250,11 @@ text is written to a buffer on the stack of 40 octets.
 
 ## Requirements
 
-Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and has one dependency, `ltr8-unicode-units`, of the same family, which a
-test checks. It needs `alloc` through that dependency, whose crate has an unconditional
-`extern crate alloc`, so a `no_std` program has a global allocator. The crate allocates nothing, and
-the dependency's functions that it calls allocate nothing. It is not published, and has no version.
+Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and has one dependency,
+`ltr8-unicode-units`, of the same family, which a test checks. It needs `alloc` through that
+dependency, whose crate has an unconditional `extern crate alloc`, so a `no_std` program needs a
+global allocator. The crate allocates nothing, and the dependency's functions that it calls allocate
+nothing. It is not published, and has no version.
 
 ## Building
 
