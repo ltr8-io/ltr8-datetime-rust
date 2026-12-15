@@ -5,7 +5,8 @@ with its offset, a duration and a period. The first three are
 [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339)'s. The duration is XML Schema 1.1 Part 2's
 `dayTimeDuration`, with RFC 3339 appendix A's `dur-week` added, and the period is its
 `yearMonthDuration`. It reads a text strictly and refuses it with a reason and a place. It has no
-dependency, needs no allocator or standard library, and uses no `unsafe`.
+one dependency, of the same family, `ltr8-unicode-units`, which counts a length in code points, needs
+no standard library, and uses no `unsafe`.
 
 It is the Rust port of the ltr8-datetime project, one library in several languages, whose hub is
 [ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime). The documentation of the ltr8
@@ -54,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(matches!(refused, DateTimeError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
     assert_eq!(refused.to_string(), "a day that the month does not have, at byte 8");
 
-    // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 octets.
+    // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 code points.
     let parser = DurationParser::builder()
         .max_length(32)
         .fraction_digits(0)
@@ -172,16 +173,19 @@ zero, a second of 60, `i64::MIN` nanoseconds, which has no negative.
 
 ## The limits
 
-A duration or a period of more than 64 octets of UTF-8 is refused before any octet of it is read,
-and a caller can raise the limit, to 512 at most. The limit is the library's, and no standard's: a
+A duration or a period of more than 64 code points is refused, and a caller can raise the limit, to
+512 at most. A code point is a character of any width, and each maximal subpart of octets that are
+no UTF-8 counts one. The limit is the library's, and no standard's: a
 text of more is a case for a parser of one's own. A date, a time and a date-time have a length of
-their form, and no limit to set. The length is judged from the length of the text alone, so a text
-of any size is refused at once, and a text of 1 GiB that a caller holds is never touched.
+their form, and no limit to set. A text of more than four times the limit in octets, or of fewer
+octets than a `min_length`, is judged from its length alone, so one of any size is refused at once
+and a text of 1 GiB that a caller holds is never touched. A text between is read as far as the count
+needs.
 
 | Option | Admits | Where it is not set |
 |---|---|---|
-| `min_length` | a duration or period text of at least this many octets, 0 or more | any length |
-| `max_length` | a text of at most this many octets, 1 to 512 | 64 |
+| `min_length` | a duration or period text of at least this many code points, 0 or more | any length |
+| `max_length` | a text of at most this many code points, 1 to 512 | 64 |
 | `fraction_digits` | a fraction of no more places than this, 0 to 9 | nine |
 | `min` | a value at the bound or after it | any value |
 | `exclusive_min` | a value after the bound | any value |
@@ -206,7 +210,7 @@ so the options of a negative length that other ports refuse cannot be written.
 use ltr8_datetime::PeriodParser;
 
 fn main() -> Result<(), ltr8_datetime::BuildError> {
-    // A period of at most 512 octets, past the default of 64.
+    // A period of at most 512 code points, past the default of 64.
     let parser = PeriodParser::builder().max_length(512).build()?;
     assert!(parser.is_valid("P1Y"));
     Ok(())
@@ -224,12 +228,13 @@ the best of five runs, with the answer checked before the clock starts and only 
 | a read | a date-time, `2026-12-31T23:59:59.999999999+23:59` | 24 ns |
 | a read | a duration of every part, `P1DT2H3M4.567890123S` | 26 ns |
 | a read | the greatest duration, `PT2562047H47M16.854775807S` | 30 ns |
-| a read | a duration or a period of 64 octets, led by zeros | 125 ns |
-| a read, the dearest | a duration or a period of 512 octets, led by zeros | 1.1 µs |
+| a read | a duration or a period of 64 code points, led by zeros | 126 ns |
+| a read, the dearest | a duration or a period of 512 code points, led by zeros | 1.1 µs |
 | a refusal | a date-time, the fault at its last octet | 11 ns |
-| a refusal | a duration of 512 octets, the fault at the last | 0.18 µs |
+| a refusal | a duration of 512 code points, the fault at the last | 0.19 µs |
 | a refusal | 509 nines, for their magnitude | 1.1 µs |
-| a refusal for the length | a text of 1 GiB | 2 ns |
+| a refusal for the length | a text of 1 GiB | 2.5 ns |
+| a refusal for the length | a text of 256 octets, the most that is counted | 56 ns |
 | a write | a date-time, a duration, a period | 53, 30, 21 ns |
 
 The dearest text is a number of leading zeros: every digit is added to a sum that cannot overflow,
@@ -242,8 +247,9 @@ text is written to a buffer on the stack of 40 octets.
 
 ## Requirements
 
-Rust 1.85 or later, edition 2024. The crate is `#![no_std]`, needs no `alloc`, and has no
-dependency, which a test checks. It is not published, and has no version.
+Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and has one dependency, `ltr8-unicode-units`, of the same family, which a
+test checks. The crate allocates nothing, and the dependency's functions that it calls allocate
+nothing. It is not published, and has no version.
 
 ## Building
 

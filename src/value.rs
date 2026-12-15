@@ -518,7 +518,7 @@ impl Duration {
     /// time part. This is [`DurationParser::ANY`]'s read.
     ///
     /// A text is anything that gives its bytes, and an index counts bytes. A text of more than 64
-    /// octets is refused, whatever else is wrong with it.
+    /// code points is refused, whatever else is wrong with it.
     ///
     /// # Errors
     ///
@@ -618,7 +618,7 @@ impl Period {
     /// [`PeriodParser::ANY`]'s read.
     ///
     /// A text is anything that gives its bytes, and an index counts bytes. A text of more than 64
-    /// octets is refused, whatever else is wrong with it.
+    /// code points is refused, whatever else is wrong with it.
     ///
     /// # Errors
     ///

@@ -2,7 +2,7 @@
 
 use ltr8_datetime::{
     Constraint, Date, DateParser, DateTimeError, DateTimeReason, Duration, DurationParser,
-    OffsetDateTime, OffsetTime, Period, RangeError, SpanError, SpanReason,
+    OffsetDateTime, OffsetTime, Period, PeriodParser, RangeError, SpanError, SpanReason,
 };
 
 fn read_date_time(text: &str) -> DateTimeError {
@@ -294,6 +294,53 @@ fn a_refusal_holds_nothing_of_a_text_whatever_it_is() {
     let larger = "xxxxx2026-0\u{e9}-01";
     let error = Date::parse(&larger[5..]).unwrap_err();
     assert_eq!(error.to_string(), "no digit where one belongs, at byte 6");
+}
+
+/// A refusal of a length, of a character beyond ASCII and of octets that are no UTF-8 holds no
+/// character of the text, and names none by its code point: its message and its debug form are
+/// ASCII, and say the reason, an index or an option, and no `U+`.
+#[test]
+fn a_refusal_for_a_length_or_a_character_holds_no_character_and_names_none() {
+    let wide = "\u{e9}\u{20ac}\u{1F600}".repeat(30);
+    let octets: Vec<&[u8]> = vec![
+        wide.as_bytes(),
+        b"PT\xff\xfe",
+        b"PT\xe2\x82",
+        b"P\xed\xa0\x80",
+        &[0xff; 70],
+    ];
+    let limited = DurationParser::builder()
+        .min_length(40)
+        .max_length(50)
+        .build()
+        .unwrap();
+    let period = PeriodParser::builder().min_length(3).build().unwrap();
+    let mut shown = Vec::new();
+    for text in octets {
+        shown.push(format!("{0} {0:?}", Duration::parse(text).unwrap_err()));
+        shown.push(format!("{0} {0:?}", Period::parse(text).unwrap_err()));
+        shown.push(format!("{0} {0:?}", limited.parse(text).unwrap_err()));
+        shown.push(format!("{0} {0:?}", period.parse(text).unwrap_err()));
+        shown.push(format!("{0} {0:?}", Date::parse(text).unwrap_err()));
+        shown.push(format!("{0} {0:?}", OffsetTime::parse(text).unwrap_err()));
+        shown.push(format!(
+            "{0} {0:?}",
+            OffsetDateTime::parse(text).unwrap_err()
+        ));
+    }
+    shown.push(format!("{0} {0:?}", Duration::parse("\u{e9}").unwrap_err()));
+    assert!(shown.len() > 30);
+    for text in shown {
+        assert!(text.is_ascii(), "{text}");
+        assert!(
+            !text.contains("U+") && !text.contains("\\x") && !text.contains("\\u"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("ff") && !text.contains("FF") && !text.contains("e2"),
+            "{text}"
+        );
+    }
 }
 
 #[test]

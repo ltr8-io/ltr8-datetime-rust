@@ -1,13 +1,15 @@
 use core::fmt;
 
+use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
+
 use crate::error::{BuildError, Constraint, DateTimeError, SpanError};
 use crate::read;
 use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
 
-/// 64 octets of UTF-8, the longest text of a duration or a period that a read admits where no
-/// option says otherwise.
+/// 64 code points, the longest text of a duration or a period that a read admits where no option
+/// says otherwise.
 const MAX_LENGTH: usize = 64;
-/// 512 octets, the most that `max_length` may be: eight times the default.
+/// 512 code points, the most that `max_length` may be: eight times the default.
 const UPPER_BOUND: usize = 8 * MAX_LENGTH;
 
 /// A bound or a step, with the place it has in the order of its type, so that no comparison is
@@ -103,16 +105,20 @@ impl<T> Options<T> {
         Ok(())
     }
 
-    /// The option that a text of this length breaks, `min_length` first. It is given the length
-    /// and no octet of the text, so a text of any size costs the same.
-    fn length_violation(&self, length: usize) -> Option<Constraint> {
+    /// The option that the length of a text breaks, `min_length` first, counted in code points: a
+    /// character of any width is one, and so is each maximal subpart of octets that are no UTF-8.
+    /// A text whose length in octets settles the answer is not read.
+    fn length_violation(&self, text: &[u8]) -> Option<Constraint> {
         let max = match self.max_length {
             Some(max) => max,
             None => MAX_LENGTH,
         };
-        if self.min_length.is_some_and(|min| length < min) {
+        if self
+            .min_length
+            .is_some_and(|min| is_shorter_than_code_points_bytes(text, min))
+        {
             Some(Constraint::MinLength)
-        } else if length > max {
+        } else if is_longer_than_code_points_bytes(text, max) {
             Some(Constraint::MaxLength)
         } else {
             None
@@ -212,15 +218,15 @@ macro_rules! fraction_digits_setter {
 
 macro_rules! span_setters {
     ($value:ty) => {
-        /// Admits a text of at least this many octets of UTF-8.
-        pub const fn min_length(mut self, octets: usize) -> Self {
-            self.options.min_length = Some(octets);
+        /// Admits a text of at least this many code points.
+        pub const fn min_length(mut self, code_points: usize) -> Self {
+            self.options.min_length = Some(code_points);
             self
         }
 
-        /// Admits a text of at most this many octets of UTF-8, which is 1 to 512.
-        pub const fn max_length(mut self, octets: usize) -> Self {
-            self.options.max_length = Some(octets);
+        /// Admits a text of at most this many code points, which is 1 to 512.
+        pub const fn max_length(mut self, code_points: usize) -> Self {
+            self.options.max_length = Some(code_points);
             self
         }
 
@@ -300,7 +306,7 @@ macro_rules! parser {
 
             fn check(&self, text: &[u8]) -> Result<$value, $error> {
                 if $spans {
-                    if let Some(constraint) = self.options.length_violation(text.len()) {
+                    if let Some(constraint) = self.options.length_violation(text) {
                         return Err($error::Constraint { constraint });
                     }
                 }
@@ -415,8 +421,8 @@ parser! {
     ///
     /// | Option | Admits | Where it is not set |
     /// |---|---|---|
-    /// | `min_length` | a text of at least this many octets of UTF-8, 0 or more | any length |
-    /// | `max_length` | a text of at most this many octets, 1 to 512 | 64 |
+    /// | `min_length` | a text of at least this many code points, 0 or more | any length |
+    /// | `max_length` | a text of at most this many code points, 1 to 512 | 64 |
     /// | `fraction_digits` | a fraction of a whole number of 10^-n seconds, n of 0 to 9 | any |
     /// | `min`, `exclusive_min` | a duration at or above the bound, or above it | any |
     /// | `max`, `exclusive_max` | a duration at or below the bound, or below it | any |
@@ -438,8 +444,8 @@ parser! {
     ///
     /// | Option | Admits | Where it is not set |
     /// |---|---|---|
-    /// | `min_length` | a text of at least this many octets of UTF-8, 0 or more | any length |
-    /// | `max_length` | a text of at most this many octets, 1 to 512 | 64 |
+    /// | `min_length` | a text of at least this many code points, 0 or more | any length |
+    /// | `max_length` | a text of at most this many code points, 1 to 512 | 64 |
     /// | `min`, `exclusive_min` | a period that is the bound and more, or more than it | any |
     /// | `max`, `exclusive_max` | a period that is the bound and fewer, or fewer than it | any |
     /// | `multiple_of` | a period whose months are a whole multiple of the step's | any |
@@ -478,28 +484,43 @@ impl PeriodParserBuilder {
 mod tests {
     use super::*;
 
-    /// The length is judged from a number alone: `length_violation` is given no octet, so no
-    /// option can depend on what the text holds, and a length that no memory holds is judged at
-    /// once.
+    /// The length is counted in code points: a character of any width is one, and so is each
+    /// maximal subpart of octets that are no UTF-8. A text whose length in octets settles the
+    /// answer is not read, so one of any size costs the same.
     #[test]
-    fn the_length_is_judged_from_the_number_alone() {
+    fn the_length_is_counted_in_code_points() {
         let options = Options::<Duration> {
             min_length: Some(3),
             max_length: Some(10),
             ..Options::NONE
         };
-        let table = [
-            (&options, 2, Some(Constraint::MinLength)),
-            (&options, 3, None),
-            (&options, 10, None),
-            (&options, 11, Some(Constraint::MaxLength)),
-            (&options, usize::MAX, Some(Constraint::MaxLength)),
-            (&Options::NONE, 64, None),
-            (&Options::NONE, 65, Some(Constraint::MaxLength)),
-            (&Options::NONE, usize::MAX, Some(Constraint::MaxLength)),
+        let ten = "\u{1F600}".repeat(10);
+        let eleven = "\u{1F600}".repeat(11);
+        let table: [(&Options<Duration>, &[u8], Option<Constraint>); 11] = [
+            (&options, b"ab", Some(Constraint::MinLength)),
+            (&options, b"abc", None),
+            (&options, b"abcdefghij", None),
+            (&options, b"abcdefghijk", Some(Constraint::MaxLength)),
+            // One to four octets a code point.
+            (
+                &options,
+                "\u{e9}\u{e9}".as_bytes(),
+                Some(Constraint::MinLength),
+            ),
+            (&options, ten.as_bytes(), None),
+            (&options, eleven.as_bytes(), Some(Constraint::MaxLength)),
+            // Each maximal subpart of ill-formed octets is one: E2 82 is one, and ED A0 80 is three.
+            (&options, b"\xe2\x82\xe2\x82\xe2\x82", None),
+            (
+                &options,
+                b"\xed\xa0\x80\xed\xa0\x80\xed\xa0\x80\xed\xa0\x80",
+                Some(Constraint::MaxLength),
+            ),
+            (&Options::NONE, &[b'0'; 64], None),
+            (&Options::NONE, &[b'0'; 65], Some(Constraint::MaxLength)),
         ];
-        for (options, length, expected) in table {
-            assert_eq!(options.length_violation(length), expected, "{length}");
+        for (options, text, expected) in table {
+            assert_eq!(options.length_violation(text), expected, "{text:?}");
         }
     }
 }

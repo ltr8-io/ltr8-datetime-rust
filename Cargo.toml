@@ -14,6 +14,10 @@ keywords = ["datetime", "rfc3339", "duration", "date", "parser"]
 categories = ["date-and-time", "parser-implementations", "no-std"]
 include = ["/src/", "/CHANGELOG.md", "/LICENSE", "/NOTICE", "/README.md"]
 
+[dependencies]
+# Counts a length in code points.
+ltr8-unicode-units = "1.0"
+
 [dev-dependencies]
 # Reads the hub's conformance suite.
 serde_json = "1.0.30"

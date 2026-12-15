@@ -97,10 +97,11 @@ permanent. The steps are not written yet.
 
 ## Conventions
 
-- No runtime dependency, and `serde_json` the only dev-dependency, at 1.0.30, the oldest that is
-  tested (`scripts/test-lowest.sh`). `#![no_std]` and no `alloc`, and no unsafe code in the
-  library, which `src/lib.rs` forbids by a line a test requires
-  (`the_crate_depends_on_nothing_and_holds_no_unsafe`). `Cargo.toml` denies it elsewhere, and
+- One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
+  only dev-dependency, at 1.0.30, the oldest that is tested (`scripts/test-lowest.sh`).
+  `#![no_std]` and no `alloc` of its own, and no unsafe code in the library, which `src/lib.rs`
+  forbids by a line a test requires
+  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it elsewhere, and
   `tests/allocations.rs` alone allows it, for an allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
@@ -123,7 +124,7 @@ Each is easy to break silently; the test that holds it is named.
 - **Every case of the hub's suite runs and passes, but the 20 of `lone_surrogates` and the 14 of the
   writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`**, which the port declares it lacks: no `str` of
   Rust's holds a lone surrogate, and no value of this library has a year past 9999, a duration past
-  its range or a period past it. The 484 of `octets` run, since a read takes bytes that are no
+  its range or a period past it. The 488 of `octets` run, since a read takes bytes that are no
   UTF-8 (`tests/hub`). The counts are asserted by family and in all, and so is the README's table of
   capabilities. The 7 cases that state an option below 0 run as refusals of the options, since a
   `usize` cannot hold one (`the_port_answers_every_case`). A case of an option that the reader does
@@ -134,12 +135,12 @@ Each is easy to break silently; the test that holds it is named.
   (`a_suite_of_another_version_is_refused_by_name`).
 - **The length is judged first, from the length of the text alone**
   (`the_length_is_refused_whatever_else_is_wrong`,
-  `the_length_is_judged_from_the_number_alone`, a unit test of `src/parser.rs`, and
+  `the_length_is_counted_in_code_points`, a unit test of `src/parser.rs`, and
   `a_text_of_any_size_is_refused_for_its_size_alone`).
-- **The default maximum is 64 octets and the upper bound 512**, each read at its size and one more,
-  through every read (`a_duration_or_a_period_of_64_octets_is_read_and_one_more_is_refused`,
-  `the_upper_bound_is_read_and_one_more_is_refused`), a character counted as its octets
-  (`a_character_counts_the_octets_of_its_utf_8`), a range of a larger text held to its own length
+- **The default maximum is 64 code points and the upper bound 512**, each read at its size and one more,
+  through every read (`a_duration_or_a_period_of_64_code_points_is_read_and_one_more_is_refused`,
+  `the_upper_bound_is_read_and_one_more_is_refused`), a character, and a maximal subpart of ill-formed
+  octets, counted as one (`a_character_counts_one_code_point`), a range of a larger text held to its own length
   (`a_range_is_held_to_its_own_length`), and a `min_length` read the same way
   (`a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
 - **Options that are not allowed make no parser, with the message that says which, and options that
@@ -189,6 +190,9 @@ Each is easy to break silently; the test that holds it is named.
   compared whole (`a_refusal_of_a_date_or_time_says_what_and_where`,
   `a_refusal_of_a_span_says_what_and_where`, `a_refusal_of_an_option_names_it_and_holds_no_value`,
   `a_refusal_holds_nothing_of_a_text_whatever_it_is`, `a_value_out_of_range_says_which_field`).
+  No message, `Debug`, field or source holds a character of the text or names one by its code
+  point, for a length, a character beyond ASCII and octets that are no UTF-8
+  (`a_refusal_for_a_length_or_a_character_holds_no_character_and_names_none`).
 - **The errors, the reasons and `Constraint` and `RangeError` are `#[non_exhaustive]`**, which a
   `compile_fail,E0004` doctest on each holds: a `match` that names every member is refused. So are
   the variants of both errors, which a `compile_fail,E0639` doctest on each holds: a program cannot
@@ -198,8 +202,8 @@ Each is easy to break silently; the test that holds it is named.
 - **Every public type is `Copy`, `Eq`, `Hash`, `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`each_type_is_plain_data`), and an error has no source
   (`each_error_is_an_error_without_a_source`).
-- **The library has no dependency and needs no allocator**
-  (`the_crate_depends_on_nothing_and_holds_no_unsafe`): CI builds for `thumbv7m-none-eabi`, and a
+- **The library has one dependency, of the family, and allocates nothing itself**
+  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`): CI builds for `thumbv7m-none-eabi`, and a
   read, a refusal, a judgement and a write make no allocation
   (`a_read_a_refusal_and_a_judgement_allocate_nothing`, `tests/allocations.rs`).
 - **The suite's reader refuses what the contract says it must fail**: an option it does not know and
