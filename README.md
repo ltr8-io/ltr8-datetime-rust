@@ -4,9 +4,10 @@
 with its offset, a duration and a period. The first three are
 [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339)'s. The duration is XML Schema 1.1 Part 2's
 `dayTimeDuration`, with RFC 3339 appendix A's `dur-week` added, and the period is its
-`yearMonthDuration`. It reads a text strictly and refuses it with a reason and a place. It has no
-one dependency, of the same family, `ltr8-unicode-units`, which counts a length in code points, needs
-no standard library, and uses no `unsafe`.
+`yearMonthDuration`. It reads a text strictly and refuses it with a reason and a place. It has one
+dependency, of the same family, `ltr8-unicode-units`, which counts a length in code points. It needs
+no standard library, but it needs `alloc` through that dependency, and so a global allocator in a
+`no_std` program. It uses no `unsafe`.
 
 It is the Rust port of the ltr8-datetime project, one library in several languages, whose hub is
 [ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime). The documentation of the ltr8
@@ -248,8 +249,9 @@ text is written to a buffer on the stack of 40 octets.
 ## Requirements
 
 Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and has one dependency, `ltr8-unicode-units`, of the same family, which a
-test checks. The crate allocates nothing, and the dependency's functions that it calls allocate
-nothing. It is not published, and has no version.
+test checks. It needs `alloc` through that dependency, whose crate has an unconditional
+`extern crate alloc`, so a `no_std` program has a global allocator. The crate allocates nothing, and
+the dependency's functions that it calls allocate nothing. It is not published, and has no version.
 
 ## Building
 

@@ -99,7 +99,8 @@ permanent. The steps are not written yet.
 
 - One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
   only dev-dependency, at 1.0.30, the oldest that is tested (`scripts/test-lowest.sh`).
-  `#![no_std]` and no `alloc` of its own, and no unsafe code in the library, which `src/lib.rs`
+  `#![no_std]`, and `alloc` only through that dependency, whose crate has an unconditional
+  `extern crate alloc`, and no unsafe code in the library, which `src/lib.rs`
   forbids by a line a test requires
   (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it elsewhere, and
   `tests/allocations.rs` alone allows it, for an allocator that counts.
@@ -202,9 +203,10 @@ Each is easy to break silently; the test that holds it is named.
 - **Every public type is `Copy`, `Eq`, `Hash`, `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
   (`each_type_is_plain_data`), and an error has no source
   (`each_error_is_an_error_without_a_source`).
-- **The library has one dependency, of the family, and allocates nothing itself**
-  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`): CI builds for `thumbv7m-none-eabi`, and a
-  read, a refusal, a judgement and a write make no allocation
+- **The library has one dependency, of the family, and allocates nothing itself**, though a
+  `no_std` program needs a global allocator for the dependency's crate
+  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`): CI builds for `thumbv7m-none-eabi`,
+  and a read, a refusal, a judgement and a write make no allocation
   (`a_read_a_refusal_and_a_judgement_allocate_nothing`, `tests/allocations.rs`).
 - **The suite's reader refuses what the contract says it must fail**: an option it does not know and
   an unknown member of an answer (`a_case_of_an_option_not_known_fails`,
