@@ -12,6 +12,9 @@
 //!   `PT2562047H47M16.854775807S`, the greatest.
 //! - `fault-date-time`, `fault-duration-512`, `fault-period-512`: a fault at the last octet.
 //! - `refuse-length`: a text of 1 GiB of zero bytes, refused for its size alone, never touched.
+//! - `refuse-length-band`: a text of 256 octets of `0`, which is past the limit of 64 and not more
+//!   than four times it, so that the count of code points reads it, as far as the answer needs.
+//!   `refuse-length-band-wide`: the dearest of them, 63 characters of four octets and `xyz`.
 //! - `write-date-time`, `write-duration`, `write-period`: the text of a value, to a sink that holds
 //!   nothing.
 //! - `instant`: the nanoseconds since the epoch of a date-time.
@@ -201,6 +204,24 @@ fn main() {
                 |a| format!("{a:?}"),
             )
         }
+        "refuse-length-band" => {
+            let text = "0".repeat(256);
+            run(
+                expected,
+                2_000_000,
+                || Duration::parse(&text),
+                |a| format!("{a:?}"),
+            )
+        }
+        "refuse-length-band-wide" => {
+            let text = format!("{}xyz", "\u{1F600}".repeat(63));
+            run(
+                expected,
+                2_000_000,
+                || Duration::parse(&text),
+                |a| format!("{a:?}"),
+            )
+        }
         "write-date-time" => {
             let value = OffsetDateTime::parse("2026-12-31T23:59:59.999999999+23:59").unwrap();
             run(
@@ -321,7 +342,9 @@ fn expected(what: &str) -> &'static str {
         "fault-duration-512" | "fault-period-512" => {
             "Err(Syntax { reason: Designator, index: 511 })"
         }
-        "refuse-length" => "Err(Constraint { constraint: MaxLength })",
+        "refuse-length" | "refuse-length-band" | "refuse-length-band-wide" => {
+            "Err(Constraint { constraint: MaxLength })"
+        }
         "write-date-time" => "35 octets",
         "write-duration" => "27 octets",
         "write-period" => "14 octets",

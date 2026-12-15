@@ -72,17 +72,20 @@ fn each_size_is_small() {
     assert_eq!(size_of::<SpanError>(), 16);
 }
 
-/// The manifest names no dependency, and the library holds the line that forbids `unsafe`.
+/// The manifest names one dependency, of the ltr8 family, and the library holds the line that
+/// forbids `unsafe`.
 #[test]
-fn the_crate_depends_on_nothing_and_holds_no_unsafe() {
+fn the_crate_depends_on_the_family_alone_and_holds_no_unsafe() {
     let manifest =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
-    // A table that names dependencies in any form is refused but the one of the dev-dependencies:
+    // A table that names dependencies in any form is refused but the two plain ones:
     // `[dependencies.x]`, `[target.'cfg(unix)'.dependencies]` and `[build-dependencies]` alike.
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
             assert!(
-                !line.contains("dependencies") || line == "[dev-dependencies]",
+                !line.contains("dependencies")
+                    || line == "[dependencies]"
+                    || line == "[dev-dependencies]",
                 "a table of dependencies: {line}"
             );
         }
@@ -91,6 +94,16 @@ fn the_crate_depends_on_nothing_and_holds_no_unsafe() {
             "a key of dependencies: {line}"
         );
     }
+    // The runtime dependency is ltr8-unicode-units, which counts a length in code points, and
+    // nothing outside the family.
+    let table = manifest.split("\n[dependencies]\n").nth(1).unwrap();
+    let table = table.split("\n[").next().unwrap();
+    let keys: Vec<&str> = table
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    assert_eq!(keys, ["ltr8-unicode-units = \"1.0\""]);
     assert!(manifest.contains("[dev-dependencies]"));
     let lib = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs")).unwrap();
     assert!(lib.lines().any(|line| line == "#![forbid(unsafe_code)]"));
@@ -104,14 +117,14 @@ fn the_crate_depends_on_nothing_and_holds_no_unsafe() {
             assert!(!code.contains("unsafe"), "{}: {line}", path.display());
         }
     }
-    // The lock lists the dev-dependencies too, so the one that reads the suite is the whole list.
+    // The lock lists the dev-dependencies too: the one that reads the suite and the family's.
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
     let first = lock.find("name = \"ltr8-datetime\"").unwrap();
     let block = &lock[first..];
     let block = &block[..block.find("\n\n").unwrap_or(block.len())];
     assert_eq!(
         block,
-        "name = \"ltr8-datetime\"\nversion = \"0.0.0\"\ndependencies = [\n \"serde_json\",\n]"
+        "name = \"ltr8-datetime\"\nversion = \"0.0.0\"\ndependencies = [\n \"ltr8-unicode-units\",\n \"serde_json\",\n]"
     );
 }
 

@@ -15,8 +15,10 @@
 //!   made, and [`BuildError`] why options make no parser.
 //!
 //! A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an index
-//! counts bytes. The library has no dependency and allocates nothing: a value is written into a
-//! buffer on the stack, and `to_string` is the caller's.
+//! counts bytes. The library allocates nothing: a value is written into a buffer on the stack,
+//! and `to_string` is the caller's. Its one dependency is `ltr8-unicode-units`, which counts the
+//! length of a duration's and a period's text in code points, and which needs `alloc`: a `no_std`
+//! program that uses this library needs a global allocator.
 //!
 //! ```
 //! use ltr8_datetime::{Duration, OffsetDateTime};

@@ -182,7 +182,7 @@ const FAMILIES: [(&str, usize); 25] = [
     ("choice-duration-forms", 16),
     ("choice-fraction-length", 22),
     ("choice-leap-second", 11),
-    ("choice-length-limit", 196),
+    ("choice-length-limit", 200),
     ("choice-span-range", 29),
     ("choice-writing", 46),
     ("date-fields", 428),
@@ -210,8 +210,8 @@ const FAMILIES: [(&str, usize); 25] = [
 const FORMATS: [(&str, usize); 5] = [
     ("date", 872),
     ("date-time", 843),
-    ("duration", 1059),
-    ("period", 597),
+    ("duration", 1061),
+    ("period", 599),
     ("time", 1177),
 ];
 
@@ -293,7 +293,7 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skips),
-        (25, 4548, 4514, 34)
+        (25, 4552, 4518, 34)
     );
     // The README's table of capabilities is held to the cases that mark each: the table is what
     // the cases hold, a declaration that marks no case is a failure, and so is a skip that none
@@ -311,7 +311,7 @@ fn the_port_answers_every_case() {
             ("MONTHS_RANGE", 2),
             ("YEAR", 8),
             ("lone_surrogates", 20),
-            ("octets", 484),
+            ("octets", 488),
         ])
     );
     assert_eq!(skipped, BTreeMap::from(DECLARED), "each skip is marked");
@@ -319,7 +319,7 @@ fn the_port_answers_every_case() {
         assert!(count > 0, "{name} marks a case");
     }
     assert_eq!(
-        marked["octets"], 484,
+        marked["octets"], 488,
         "the cases of octets are run, and none is skipped"
     );
     assert_eq!(

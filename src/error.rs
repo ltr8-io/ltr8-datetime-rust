@@ -312,8 +312,8 @@ impl fmt::Display for SpanError {
 
 fn constraint_message(constraint: Constraint, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str(match constraint {
-        Constraint::MinLength => "the text is shorter than min_length",
-        Constraint::MaxLength => "the text is longer than max_length",
+        Constraint::MinLength => "the text is shorter than min_length, counted in code points",
+        Constraint::MaxLength => "the text is longer than max_length, counted in code points",
         Constraint::FractionDigits => "the fraction has more places than fraction_digits",
         Constraint::Min => "the value is before min",
         Constraint::ExclusiveMin => "the value is not after exclusive_min",

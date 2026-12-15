@@ -1,4 +1,4 @@
-//! The length limits at their sizes: 64 octets of UTF-8 by default and 512 at the upper bound, for
+//! The length limits at their sizes: 64 code points by default and 512 at the upper bound, for
 //! a duration and a period, each and one more, through every read, and a text of any size. A date,
 //! a time and a date-time have none. The suite holds these texts too.
 
@@ -68,7 +68,7 @@ fn periods(text: &[u8]) -> Vec<Result<Period, SpanError>> {
 }
 
 #[test]
-fn a_duration_or_a_period_of_64_octets_is_read_and_one_more_is_refused() {
+fn a_duration_or_a_period_of_64_code_points_is_read_and_one_more_is_refused() {
     for answer in durations(duration_of(64).as_bytes()) {
         assert_eq!(answer.unwrap().nanoseconds(), 5_000_000_000);
     }
@@ -105,48 +105,88 @@ fn a_duration_or_a_period_of_64_octets_is_read_and_one_more_is_refused() {
     assert!(Duration::is_valid(&parts));
 }
 
-/// A character is its octets, and a text of ASCII's length is refused for its form and not its
-/// length where it is as long as the limit.
+/// A length is counted in code points: a character of one to four octets is one, and so is each
+/// maximal subpart of octets that are no UTF-8. A text of 64 of them is refused for its form
+/// where the first one stands, and one of 65 for its length. An index still counts octets.
 #[test]
-fn a_character_counts_the_octets_of_its_utf_8() {
-    // 63 zeros and a character of two octets are 65 octets and 64 characters.
-    let two = format!("PT{}\u{e9}", "0".repeat(61));
-    assert_eq!(two.chars().count(), 64);
-    assert_eq!(two.len(), 65);
-    assert_eq!(
-        constraint(&Duration::parse(&two).unwrap_err()),
-        Constraint::MaxLength
-    );
-    // The same with 60 zeros is 64 octets, and is refused for its form where the character
-    // stands.
-    let two = format!("PT{}\u{e9}", "0".repeat(60));
-    assert_eq!(two.len(), 64);
-    assert_eq!(
-        syntax(&Duration::parse(&two).unwrap_err()),
-        (SpanReason::Designator, 62)
-    );
-    // A character of three octets and one of four, put where the text is 64 octets.
-    for (character, octets) in [("\u{20ac}", 3), ("\u{1F600}", 4)] {
-        let text = format!("PT{}{character}", "0".repeat(62 - octets));
-        assert_eq!(text.len(), 64);
+fn a_character_counts_one_code_point() {
+    // (the character, its octets)
+    for (character, octets) in [
+        ("\u{e9}", 2),
+        ("\u{20ac}", 3),
+        ("\u{1F600}", 4),
+        ("\u{10FFFF}", 4),
+    ] {
+        let text = format!("PT{}{character}", "0".repeat(61));
+        assert_eq!(text.chars().count(), 64);
+        assert_eq!(text.len(), 63 + octets);
         assert_eq!(
             syntax(&Duration::parse(&text).unwrap_err()),
-            (SpanReason::Designator, 64 - octets)
+            (SpanReason::Designator, 63),
+            "{character}"
         );
-        let more = format!("{text}0");
+        let over = format!("PT{}{character}", "0".repeat(62));
         assert_eq!(
-            constraint(&Duration::parse(&more).unwrap_err()),
+            constraint(&Duration::parse(&over).unwrap_err()),
+            Constraint::MaxLength,
+            "{character}"
+        );
+        let period = format!("P{}{character}", "0".repeat(62));
+        assert_eq!(
+            syntax(&Period::parse(&period).unwrap_err()),
+            (SpanReason::Designator, 63)
+        );
+        let over = format!("P{}{character}", "0".repeat(63));
+        assert_eq!(
+            constraint(&Period::parse(&over).unwrap_err()),
+            Constraint::MaxLength
+        );
+        // Under the limit by one, and by the character alone: 63 of them are 63 code points.
+        let many = character.repeat(63);
+        assert_eq!(
+            syntax(&Duration::parse(&many).unwrap_err()),
+            (SpanReason::Designator, 0)
+        );
+        assert_eq!(
+            syntax(&Duration::parse(&character.repeat(64)).unwrap_err()),
+            (SpanReason::Designator, 0)
+        );
+        assert_eq!(
+            constraint(&Duration::parse(&character.repeat(65)).unwrap_err()),
             Constraint::MaxLength
         );
     }
-    // A lone octet that continues nothing is 64 octets with the 61 zeros.
-    let octets = [b"PT".to_vec(), vec![b'0'; 61], vec![0x80]].concat();
-    assert_eq!(octets.len(), 64);
+    // An octet that continues nothing is a code point.
+    let lone = [b"PT".to_vec(), vec![b'0'; 61], vec![0x80]].concat();
+    assert_eq!(lone.len(), 64);
     assert_eq!(
-        syntax(&Duration::parse(&octets).unwrap_err()),
+        syntax(&Duration::parse(&lone).unwrap_err()),
         (SpanReason::Designator, 63)
     );
-    let more = [octets, vec![b'0']].concat();
+    let more = [lone, vec![b'0']].concat();
+    assert_eq!(
+        constraint(&Duration::parse(&more).unwrap_err()),
+        Constraint::MaxLength
+    );
+    // E2 82 is a truncated sequence, one maximal subpart: 64 with 61 zeros and "PT".
+    let truncated = [b"PT".to_vec(), vec![b'0'; 61], vec![0xE2, 0x82]].concat();
+    assert_eq!(truncated.len(), 65);
+    assert_eq!(
+        syntax(&Duration::parse(&truncated).unwrap_err()),
+        (SpanReason::Designator, 63)
+    );
+    let more = [truncated, vec![b'0']].concat();
+    assert_eq!(
+        constraint(&Duration::parse(&more).unwrap_err()),
+        Constraint::MaxLength
+    );
+    // ED A0 80, the octets of a surrogate, are three: 59 zeros make 64.
+    let surrogate = [b"PT".to_vec(), vec![b'0'; 59], vec![0xED, 0xA0, 0x80]].concat();
+    assert_eq!(
+        syntax(&Duration::parse(&surrogate).unwrap_err()),
+        (SpanReason::Designator, 61)
+    );
+    let more = [b"PT".to_vec(), vec![b'0'; 60], vec![0xED, 0xA0, 0x80]].concat();
     assert_eq!(
         constraint(&Duration::parse(&more).unwrap_err()),
         Constraint::MaxLength
@@ -191,7 +231,7 @@ fn the_upper_bound_is_read_and_one_more_is_refused() {
     assert_eq!(period.parse(&months).unwrap().months(), i32::MAX);
 }
 
-/// A `min_length` admits a text of that length and refuses one of fewer octets.
+/// A `min_length` admits a text of that length and refuses one of fewer code points.
 #[test]
 fn a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read() {
     let parser = DurationParser::builder().min_length(5).build().unwrap();
@@ -205,14 +245,25 @@ fn a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read() {
         );
         assert!(!parser.is_valid(short));
     }
-    // A character counts its octets: two of two are four, and refused for what they are at five.
+    // A character counts one: four of four octets are four, and refused for their length at five
+    // where they are five.
     let short = DurationParser::builder().min_length(5).build().unwrap();
+    for character in ["\u{e9}", "\u{20ac}", "\u{1F600}"] {
+        assert_eq!(
+            constraint(&short.parse(&character.repeat(4)).unwrap_err()),
+            Constraint::MinLength
+        );
+        assert_eq!(
+            syntax(&short.parse(&character.repeat(5)).unwrap_err()),
+            (SpanReason::Designator, 0)
+        );
+    }
     assert_eq!(
-        constraint(&short.parse("\u{e9}\u{e9}").unwrap_err()),
+        constraint(&short.parse(&[0xFF; 4]).unwrap_err()),
         Constraint::MinLength
     );
     assert_eq!(
-        syntax(&short.parse("\u{e9}\u{e9}x").unwrap_err()),
+        syntax(&short.parse(&[0xFF; 5]).unwrap_err()),
         (SpanReason::Designator, 0)
     );
     let zero = DurationParser::builder().min_length(0).build().unwrap();
@@ -252,8 +303,12 @@ fn the_length_is_refused_whatever_else_is_wrong() {
         Constraint::MaxLength
     );
     assert_eq!(
-        constraint(&parser.parse("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}").unwrap_err()),
+        constraint(&parser.parse(&"\u{1F600}".repeat(9)).unwrap_err()),
         Constraint::MaxLength
+    );
+    assert_eq!(
+        syntax(&parser.parse(&"\u{1F600}".repeat(8)).unwrap_err()),
+        (SpanReason::Designator, 0)
     );
     assert_eq!(
         constraint(&parser.parse(&[0xFF; 9]).unwrap_err()),
@@ -303,10 +358,40 @@ fn a_range_is_held_to_its_own_length() {
 }
 
 /// A text of 1 GiB is refused for its size alone: it is made of zeros that no read touches, and
-/// the refusal is the one a 65 octet text gets.
+/// the refusal is the one a 65 octet text gets. That no octet is touched is held by the time of
+/// the refusal, the one place a test of this library reads a clock: the library's count of code
+/// points runs about 0.3 ns an octet, so a read of the 1 GiB takes a tenth of a second at the
+/// least, and a refusal from the length alone takes nanoseconds. The best of five refusals is held
+/// to 5 ms, a margin of twenty over the count and of a million over the refusal, which no load of
+/// the machine closes.
 #[test]
 fn a_text_of_any_size_is_refused_for_its_size_alone() {
     let text = vec![0u8; 1 << 30];
+    for read in [
+        (|text: &[u8]| Duration::parse(text).is_err()) as fn(&[u8]) -> bool,
+        |text| Period::parse(text).is_err(),
+        |text| {
+            DurationParser::builder()
+                .max_length(512)
+                .build()
+                .unwrap()
+                .parse(text)
+                .is_err()
+        },
+    ] {
+        let best = (0..5)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert!(read(&text));
+                start.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(
+            best < std::time::Duration::from_millis(5),
+            "a text of 1 GiB took {best:?} to refuse: it was read"
+        );
+    }
     assert_eq!(
         constraint(&Duration::parse(&text).unwrap_err()),
         Constraint::MaxLength
