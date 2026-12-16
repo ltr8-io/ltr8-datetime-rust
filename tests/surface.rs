@@ -5,10 +5,11 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateParser, DateParserBuilder, DateTimeError, DateTimeReason,
-    Duration, DurationParser, DurationParserBuilder, OffsetDateTime, OffsetDateTimeParser,
-    OffsetDateTimeParserBuilder, OffsetTime, OffsetTimeParser, OffsetTimeParserBuilder, Period,
-    PeriodParser, PeriodParserBuilder, RangeError, SpanError, SpanReason,
+    BuildError, Constraint, Date, DateParser, DateParserBuilder, DateTimeParserError,
+    DateTimeReason, Duration, DurationParser, DurationParserBuilder, Limit, OffsetDateTime,
+    OffsetDateTimeParser, OffsetDateTimeParserBuilder, OffsetTime, OffsetTimeParser,
+    OffsetTimeParserBuilder, Period, PeriodParser, PeriodParserBuilder, RangeError,
+    SpanParserError, SpanReason,
 };
 
 fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
@@ -32,8 +33,8 @@ fn each_type_is_plain_data() {
     plain::<OffsetDateTimeParserBuilder>();
     plain::<DurationParserBuilder>();
     plain::<PeriodParserBuilder>();
-    plain::<DateTimeError>();
-    plain::<SpanError>();
+    plain::<DateTimeParserError>();
+    plain::<SpanParserError>();
     plain::<DateTimeReason>();
     plain::<SpanReason>();
     plain::<Constraint>();
@@ -42,7 +43,7 @@ fn each_type_is_plain_data() {
     unwinds::<Date>();
     unwinds::<OffsetDateTime>();
     unwinds::<DurationParser>();
-    unwinds::<DateTimeError>();
+    unwinds::<DateTimeParserError>();
     shown::<Date>();
     shown::<OffsetTime>();
     shown::<OffsetDateTime>();
@@ -68,8 +69,8 @@ fn each_size_is_small() {
     assert_eq!(size_of::<OffsetDateTime>(), 16);
     assert_eq!(size_of::<Duration>(), 8);
     assert_eq!(size_of::<Period>(), 4);
-    assert_eq!(size_of::<DateTimeError>(), 16);
-    assert_eq!(size_of::<SpanError>(), 16);
+    assert_eq!(size_of::<DateTimeParserError>(), 24);
+    assert_eq!(size_of::<SpanParserError>(), 24);
 }
 
 /// The manifest names one dependency, of the ltr8 family, and the library holds the line that
@@ -138,7 +139,6 @@ fn each_reason_is_one_of_those_the_contract_names() {
         DateTimeReason::Offset,
         DateTimeReason::End,
         DateTimeReason::Trailing,
-        DateTimeReason::FractionLength,
         DateTimeReason::Month,
         DateTimeReason::Day,
         DateTimeReason::Hour,
@@ -161,12 +161,15 @@ fn each_reason_is_one_of_those_the_contract_names() {
         SpanReason::End,
         SpanReason::Trailing,
         SpanReason::Empty,
-        SpanReason::FractionLength,
-        SpanReason::Magnitude,
-        SpanReason::MonthsRange,
     ];
     for (i, a) in spans.iter().enumerate() {
         for (j, b) in spans.iter().enumerate() {
+            assert_eq!(a == b, i == j);
+        }
+    }
+    let limits = [Limit::FractionLength, Limit::Magnitude, Limit::MonthsRange];
+    for (i, a) in limits.iter().enumerate() {
+        for (j, b) in limits.iter().enumerate() {
             assert_eq!(a == b, i == j);
         }
     }

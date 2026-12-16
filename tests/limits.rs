@@ -4,19 +4,19 @@
 
 use ltr8_datetime::{
     Constraint, Date, Duration, DurationParser, OffsetDateTime, OffsetTime, Period, PeriodParser,
-    SpanError, SpanReason,
+    SpanParserError, SpanReason,
 };
 
-fn syntax(error: &SpanError) -> (SpanReason, usize) {
+fn syntax(error: &SpanParserError) -> (SpanReason, usize) {
     match error {
-        SpanError::Syntax { reason, index, .. } => (*reason, *index),
+        SpanParserError::Syntax { reason, index, .. } => (*reason, *index),
         other => panic!("{other:?} is no refusal of the syntax"),
     }
 }
 
-fn constraint(error: &SpanError) -> Constraint {
+fn constraint(error: &SpanParserError) -> Constraint {
     match error {
-        SpanError::Constraint { constraint, .. } => *constraint,
+        SpanParserError::Constraint { constraint, .. } => *constraint,
         other => panic!("{other:?} is no refusal of an option"),
     }
 }
@@ -33,7 +33,7 @@ fn period_of(length: usize) -> String {
 }
 
 /// Every read the default has, answered for a text, as a duration.
-fn durations(text: &[u8]) -> Vec<Result<Duration, SpanError>> {
+fn durations(text: &[u8]) -> Vec<Result<Duration, SpanParserError>> {
     let mut larger = b"P;T".to_vec();
     larger.extend(text);
     larger.extend(b"\\;");
@@ -50,7 +50,7 @@ fn durations(text: &[u8]) -> Vec<Result<Duration, SpanError>> {
     answers
 }
 
-fn periods(text: &[u8]) -> Vec<Result<Period, SpanError>> {
+fn periods(text: &[u8]) -> Vec<Result<Period, SpanParserError>> {
     let mut larger = b"P;T".to_vec();
     larger.extend(text);
     larger.extend(b"\\;");
@@ -430,10 +430,15 @@ fn a_date_a_time_and_a_date_time_are_judged_by_their_form() {
     assert!(OffsetDateTime::parse(&text).is_err());
     let time = [b"10:00:00.".to_vec(), vec![b'0'; 100_000], b"Z".to_vec()].concat();
     match OffsetTime::parse(&time) {
-        Err(ltr8_datetime::DateTimeError::Syntax { reason, index, .. }) => {
+        Err(ltr8_datetime::DateTimeParserError::Limit {
+            limit,
+            bound,
+            index,
+            ..
+        }) => {
             assert_eq!(
-                (reason, index),
-                (ltr8_datetime::DateTimeReason::FractionLength, 18)
+                (limit, bound, index),
+                (ltr8_datetime::Limit::FractionLength, 9, 18)
             );
         }
         other => panic!("{other:?}"),

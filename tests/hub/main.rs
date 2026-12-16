@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateParser, DateTimeError, DateTimeReason, Duration,
-    DurationParser, OffsetDateTime, OffsetDateTimeParser, OffsetTime, OffsetTimeParser, Period,
-    PeriodParser, SpanError, SpanReason,
+    BuildError, Constraint, Date, DateParser, DateTimeParserError, DateTimeReason, Duration,
+    DurationParser, Limit, OffsetDateTime, OffsetDateTimeParser, OffsetTime, OffsetTimeParser,
+    Period, PeriodParser, SpanParserError, SpanReason,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -28,6 +28,8 @@ type Fields = BTreeMap<&'static str, Item>;
 enum Said {
     Accepted(Fields),
     Reason(&'static str, usize),
+    /// A refusal of the limit kind: the limit's name in the suite's terms, and its index.
+    Limit(&'static str, usize),
     Constraint(&'static str),
 }
 
@@ -70,17 +72,17 @@ impl From<Period> for Val {
 /// A refusal of either kind.
 #[derive(Debug)]
 enum Refusal {
-    DateTime(DateTimeError),
-    Span(SpanError),
+    DateTime(DateTimeParserError),
+    Span(SpanParserError),
 }
 
-impl From<DateTimeError> for Refusal {
-    fn from(error: DateTimeError) -> Self {
+impl From<DateTimeParserError> for Refusal {
+    fn from(error: DateTimeParserError) -> Self {
         Refusal::DateTime(error)
     }
 }
-impl From<SpanError> for Refusal {
-    fn from(error: SpanError) -> Self {
+impl From<SpanParserError> for Refusal {
+    fn from(error: SpanParserError) -> Self {
         Refusal::Span(error)
     }
 }
@@ -722,10 +724,12 @@ fn judge(case: &Case) -> Result<Asking, String> {
             let Some(index) = index else {
                 return Err(format!("states {reason} with no index, which a read has"));
             };
-            Said::Reason(
-                reason_named(format, reason)?,
-                byte_index(units, &text, *index)?,
-            )
+            let index = byte_index(units, &text, *index)?;
+            // A case refused for a listed limit passes only if the refusal is of the limit kind.
+            match limits().contains(reason.as_str()) {
+                true => Said::Limit(limit_named(reason)?, index),
+                false => Said::Reason(reason_named(format, reason)?, index),
+            }
         }
         Answer::Constraint(constraint) => Said::Constraint(constraint_named(format, constraint)?),
         Answer::Options | Answer::Written(_) => return Err("states no answer to a read".into()),
@@ -1238,19 +1242,50 @@ fn plain_is_valid(format: &str, text: &[u8]) -> bool {
 fn said_of(answer: Result<Val, Refusal>) -> Said {
     match answer {
         Ok(value) => Said::Accepted(value.fields()),
-        Err(Refusal::DateTime(DateTimeError::Syntax { reason, index, .. })) => {
+        Err(Refusal::DateTime(DateTimeParserError::Syntax { reason, index, .. })) => {
             Said::Reason(date_time_reason(reason), index)
         }
-        Err(Refusal::Span(SpanError::Syntax { reason, index, .. })) => {
+        Err(Refusal::Span(SpanParserError::Syntax { reason, index, .. })) => {
             Said::Reason(span_reason(reason), index)
         }
-        Err(Refusal::DateTime(DateTimeError::Constraint { constraint, .. }))
-        | Err(Refusal::Span(SpanError::Constraint { constraint, .. })) => {
+        Err(Refusal::DateTime(DateTimeParserError::Limit { limit, index, .. }))
+        | Err(Refusal::Span(SpanParserError::Limit { limit, index, .. })) => {
+            Said::Limit(limit_name(limit), index)
+        }
+        Err(Refusal::DateTime(DateTimeParserError::Constraint { constraint, .. }))
+        | Err(Refusal::Span(SpanParserError::Constraint { constraint, .. })) => {
             Said::Constraint(constraint_name(constraint))
         }
         Err(Refusal::DateTime(other)) => panic!("{other:?} is no refusal of the suite"),
         Err(Refusal::Span(other)) => panic!("{other:?} is no refusal of the suite"),
     }
+}
+
+/// The limits that the hub's README lists, which is read once.
+fn limits() -> &'static std::collections::BTreeSet<String> {
+    static LIMITS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+        std::sync::OnceLock::new();
+    LIMITS.get_or_init(|| {
+        let directory = suite::directory("ltr8-datetime", "LTR8_HUB_DATETIME");
+        let contract = std::fs::read_to_string(directory.join("README.md")).expect("a README");
+        suite::limits_of(&contract)
+    })
+}
+
+fn limit_name(limit: Limit) -> &'static str {
+    match limit {
+        Limit::FractionLength => "FRACTION_LENGTH",
+        Limit::Magnitude => "MAGNITUDE",
+        Limit::MonthsRange => "MONTHS_RANGE",
+        other => panic!("{other:?} is no limit of the suite"),
+    }
+}
+
+fn limit_named(name: &str) -> Result<&'static str, String> {
+    ["FRACTION_LENGTH", "MAGNITUDE", "MONTHS_RANGE"]
+        .into_iter()
+        .find(|known| *known == name)
+        .ok_or_else(|| format!("{name} is no limit this reader knows"))
 }
 
 fn date_time_reason(reason: DateTimeReason) -> &'static str {
@@ -1260,7 +1295,6 @@ fn date_time_reason(reason: DateTimeReason) -> &'static str {
         DateTimeReason::Offset => "OFFSET",
         DateTimeReason::End => "END",
         DateTimeReason::Trailing => "TRAILING",
-        DateTimeReason::FractionLength => "FRACTION_LENGTH",
         DateTimeReason::Month => "MONTH",
         DateTimeReason::Day => "DAY",
         DateTimeReason::Hour => "HOUR",
@@ -1282,9 +1316,6 @@ fn span_reason(reason: SpanReason) -> &'static str {
         SpanReason::End => "END",
         SpanReason::Trailing => "TRAILING",
         SpanReason::Empty => "EMPTY",
-        SpanReason::FractionLength => "FRACTION_LENGTH",
-        SpanReason::Magnitude => "MAGNITUDE",
-        SpanReason::MonthsRange => "MONTHS_RANGE",
         other => panic!("{other:?} is no reason of the suite"),
     }
 }
@@ -1303,13 +1334,12 @@ fn constraint_name(constraint: Constraint) -> &'static str {
     }
 }
 
-const DATE_TIME_REASONS: [&str; 14] = [
+const DATE_TIME_REASONS: [&str; 13] = [
     "DIGIT",
     "SEPARATOR",
     "OFFSET",
     "END",
     "TRAILING",
-    "FRACTION_LENGTH",
     "MONTH",
     "DAY",
     "HOUR",
@@ -1320,7 +1350,7 @@ const DATE_TIME_REASONS: [&str; 14] = [
     "OFFSET_MINUTE",
 ];
 
-const SPAN_REASONS: [&str; 10] = [
+const SPAN_REASONS: [&str; 7] = [
     "DIGIT",
     "DESIGNATOR",
     "COMPONENT",
@@ -1328,9 +1358,6 @@ const SPAN_REASONS: [&str; 10] = [
     "END",
     "TRAILING",
     "EMPTY",
-    "FRACTION_LENGTH",
-    "MAGNITUDE",
-    "MONTHS_RANGE",
 ];
 
 fn reason_named(format: &str, name: &str) -> Result<&'static str, String> {

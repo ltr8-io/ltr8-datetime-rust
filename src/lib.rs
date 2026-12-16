@@ -10,9 +10,10 @@
 //! - Each is read by its own `parse`, or by a parser ([`DateParser`], [`OffsetTimeParser`],
 //!   [`OffsetDateTimeParser`], [`DurationParser`], [`PeriodParser`]) whose options bound the text
 //!   and what is admitted, and each is written by `Display`.
-//! - [`DateTimeError`] and [`SpanError`] say why a text is refused, and where, by a reason and an
-//!   index, or the [`Constraint`] that an option makes. [`RangeError`] says why a value cannot be
-//!   made, and [`BuildError`] why options make no parser.
+//! - [`DateTimeParserError`] and [`SpanParserError`] say why a text is refused, and where, by a
+//!   reason and an index, by the [`Constraint`] that an option makes, or by the [`Limit`] that it
+//!   passes. [`RangeError`] says why a value cannot be made, and [`BuildError`] why options make no
+//!   parser.
 //!
 //! A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an index
 //! counts bytes. The library allocates nothing: a value is written into a buffer on the stack,
@@ -44,7 +45,8 @@ mod value;
 mod write;
 
 pub use error::{
-    BuildError, Constraint, DateTimeError, DateTimeReason, RangeError, SpanError, SpanReason,
+    BuildError, Constraint, DateTimeParserError, DateTimeReason, Limit, RangeError,
+    SpanParserError, SpanReason,
 };
 pub use parser::{
     DateParser, DateParserBuilder, DurationParser, DurationParserBuilder, OffsetDateTimeParser,

@@ -2,7 +2,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::str::FromStr;
 
-use crate::error::{DateTimeError, RangeError, SpanError};
+use crate::error::{DateTimeParserError, RangeError, SpanParserError};
 use crate::parser::PeriodParser;
 use crate::parser::{DateParser, DurationParser, OffsetDateTimeParser, OffsetTimeParser};
 use crate::read::month_length;
@@ -25,7 +25,7 @@ const NANOSECONDS_A_DAY: i128 = 86_400 * NANOSECONDS_A_SECOND;
 /// assert_eq!((date.year(), date.month(), date.day()), (2026, 2, 28));
 /// assert!(Date::new(2026, 2, 29).is_err());
 /// assert_eq!(Date::new(2024, 2, 29).unwrap().to_string(), "2024-02-29");
-/// # Ok::<(), ltr8_datetime::DateTimeError>(())
+/// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date {
@@ -86,7 +86,7 @@ impl Date {
     /// # Errors
     ///
     /// The text is no date, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeParserError> {
         DateParser::ANY.parse(text)
     }
 
@@ -128,7 +128,7 @@ impl fmt::Display for Date {
 }
 
 impl FromStr for Date {
-    type Err = DateTimeError;
+    type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)
@@ -157,7 +157,7 @@ impl FromStr for Date {
 /// let b = OffsetTime::parse("11:00:00+01:00")?;
 /// assert_ne!(a, b);
 /// assert_eq!(a.cmp_utc(&b), Ordering::Equal);
-/// # Ok::<(), ltr8_datetime::DateTimeError>(())
+/// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
 /// ```
 ///
 /// A time and a date-time have no total order that agrees with `==`:
@@ -284,7 +284,7 @@ impl OffsetTime {
     /// # Errors
     ///
     /// The text is no time, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeParserError> {
         OffsetTimeParser::ANY.parse(text)
     }
 
@@ -329,7 +329,7 @@ impl fmt::Display for OffsetTime {
 }
 
 impl FromStr for OffsetTime {
-    type Err = DateTimeError;
+    type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)
@@ -352,7 +352,7 @@ impl FromStr for OffsetTime {
 /// assert_ne!(a, b);
 /// assert_eq!(a.cmp_instant(&b), Ordering::Equal);
 /// assert_eq!(a.date().to_string(), "2026-01-31");
-/// # Ok::<(), ltr8_datetime::DateTimeError>(())
+/// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
 /// ```
 ///
 /// It has no order of its own, as a time has none:
@@ -399,7 +399,7 @@ impl OffsetDateTime {
     /// # Errors
     ///
     /// The text is no date-time, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeParserError> {
         OffsetDateTimeParser::ANY.parse(text)
     }
 
@@ -454,7 +454,7 @@ impl fmt::Display for OffsetDateTime {
 }
 
 impl FromStr for OffsetDateTime {
-    type Err = DateTimeError;
+    type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)
@@ -523,7 +523,7 @@ impl Duration {
     /// # Errors
     ///
     /// The text is no duration, or is too long, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, SpanError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, SpanParserError> {
         DurationParser::ANY.parse(text)
     }
 
@@ -552,7 +552,7 @@ impl fmt::Display for Duration {
 }
 
 impl FromStr for Duration {
-    type Err = SpanError;
+    type Err = SpanParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)
@@ -594,7 +594,7 @@ impl TryFrom<Duration> for core::time::Duration {
 /// let period = Period::parse("P1Y6M")?;
 /// assert_eq!(period.months(), 18);
 /// assert_eq!(Period::from_months(-3).to_string(), "-P3M");
-/// # Ok::<(), ltr8_datetime::SpanError>(())
+/// # Ok::<(), ltr8_datetime::SpanParserError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Period {
@@ -623,7 +623,7 @@ impl Period {
     /// # Errors
     ///
     /// The text is no period, or is too long, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, SpanError> {
+    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, SpanParserError> {
         PeriodParser::ANY.parse(text)
     }
 
@@ -652,7 +652,7 @@ impl fmt::Display for Period {
 }
 
 impl FromStr for Period {
-    type Err = SpanError;
+    type Err = SpanParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::parse(text)

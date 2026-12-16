@@ -4,8 +4,8 @@ use core::fmt;
 /// Why a text is refused as no date, time or date-time.
 ///
 /// A reason and its index name the same place in every port of the project. Here the index counts
-/// bytes. The form is judged from the left first, then the length of a fraction, then each field
-/// from the left, and the order of the variants is that order.
+/// bytes. The form is judged from the left first, then each field from the left, and the order of
+/// the variants is that order. A fraction of ten digits or more is a [`Limit`], and no reason.
 ///
 /// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
 /// `match` that names every member is not complete:
@@ -19,7 +19,6 @@ use core::fmt;
 ///         DateTimeReason::Offset => {}
 ///         DateTimeReason::End => {}
 ///         DateTimeReason::Trailing => {}
-///         DateTimeReason::FractionLength => {}
 ///         DateTimeReason::Month => {}
 ///         DateTimeReason::Day => {}
 ///         DateTimeReason::Hour => {}
@@ -46,8 +45,6 @@ pub enum DateTimeReason {
     End,
     /// A character after the form is complete. The index is that character.
     Trailing,
-    /// A fraction of ten digits or more. The index is the tenth digit.
-    FractionLength,
     /// A month outside `01` to `12`. The index is its first digit.
     Month,
     /// A day outside `01` to the month's length. The index is its first digit.
@@ -68,8 +65,9 @@ pub enum DateTimeReason {
 
 /// Why a text is refused as no duration or period.
 ///
-/// The index counts bytes. The form is judged from the left first, then the length of a fraction,
-/// then the magnitude.
+/// The index counts bytes. The form is judged from the left first. A fraction of ten digits or
+/// more, a duration past 2^63 - 1 nanoseconds and a period past 32 bits of months are each a
+/// [`Limit`], and no reason.
 ///
 /// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
 /// `match` that names every member is not complete:
@@ -85,9 +83,6 @@ pub enum DateTimeReason {
 ///         SpanReason::End => {}
 ///         SpanReason::Trailing => {}
 ///         SpanReason::Empty => {}
-///         SpanReason::FractionLength => {}
-///         SpanReason::Magnitude => {}
-///         SpanReason::MonthsRange => {}
 ///     }
 /// }
 /// ```
@@ -113,14 +108,6 @@ pub enum SpanReason {
     Trailing,
     /// No component: `P`, `-P` and `PT`. The index is the length of the text.
     Empty,
-    /// A fraction of ten digits or more. The index is the tenth digit.
-    FractionLength,
-    /// A duration past 2^63 - 1 nanoseconds either side of zero. The index is the first digit of
-    /// the component that carries the sum past it.
-    Magnitude,
-    /// A period past 2147483647 months, or past -2147483648. The index is the first digit of the
-    /// component that carries the sum past it.
-    MonthsRange,
 }
 
 /// The option that a text or a value breaks.
@@ -165,6 +152,24 @@ pub enum Constraint {
     MultipleOf,
 }
 
+/// The limit that a text passes: a bound no option moves, so that its receiver must store the value
+/// another way or use another reader.
+///
+/// A minor version may add a limit; a caller that matches every limit keeps a default arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Limit {
+    /// A fraction of a second of more than nine digits, in a time, a date-time or a duration. The
+    /// bound is 9. The index is the tenth digit.
+    FractionLength,
+    /// A duration past 2^63 - 1 nanoseconds either side of zero. The bound is `i64::MAX`. The index
+    /// is the first digit of the component that carries the sum past it.
+    Magnitude,
+    /// A period past 2^31 - 1 months, or past -2^31. The bound is the one it passed, `i32::MAX` or
+    /// `i32::MIN`. The index is the first digit of the component that carries the sum past it.
+    MonthsRange,
+}
+
 /// A text refused, or a text or a value that a parser's options refuse, of a date, a time or a
 /// date-time.
 ///
@@ -175,29 +180,30 @@ pub enum Constraint {
 /// `Copy`, as the type is, and a program cannot make one:
 ///
 /// ```compile_fail,E0639
-/// use ltr8_datetime::{DateTimeError, DateTimeReason};
-/// let _ = DateTimeError::Syntax { reason: DateTimeReason::End, index: 0 };
+/// use ltr8_datetime::{DateTimeParserError, DateTimeReason};
+/// let _ = DateTimeParserError::Syntax { reason: DateTimeReason::End, index: 0 };
 /// ```
 ///
 /// ```compile_fail,E0639
-/// use ltr8_datetime::{Constraint, DateTimeError};
-/// let _ = DateTimeError::Constraint { constraint: Constraint::Min };
+/// use ltr8_datetime::{Constraint, DateTimeParserError};
+/// let _ = DateTimeParserError::Constraint { constraint: Constraint::Min, bound: None };
 /// ```
 ///
 /// A `match` that names every member is not complete, since a member can be added:
 ///
 /// ```compile_fail,E0004
-/// use ltr8_datetime::DateTimeError;
-/// fn names(value: DateTimeError) {
+/// use ltr8_datetime::DateTimeParserError;
+/// fn names(value: DateTimeParserError) {
 ///     match value {
-///         DateTimeError::Syntax{..} => {}
-///         DateTimeError::Constraint{..} => {}
+///         DateTimeParserError::Syntax{..} => {}
+///         DateTimeParserError::Constraint{..} => {}
+///         DateTimeParserError::Limit{..} => {}
 ///     }
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum DateTimeError {
+pub enum DateTimeParserError {
     /// The text is no date, time or date-time.
     #[non_exhaustive]
     Syntax {
@@ -211,38 +217,53 @@ pub enum DateTimeError {
     Constraint {
         /// The option that is broken.
         constraint: Constraint,
+        /// The figure the text's length was held to, in code points: `min_length` or
+        /// `max_length`, `None` for every other option. It is the option's figure, and nothing of
+        /// the text.
+        bound: Option<usize>,
+    },
+    /// The text passes a limit that no option moves.
+    #[non_exhaustive]
+    Limit {
+        /// Which limit.
+        limit: Limit,
+        /// The figure of the limit the text passed.
+        bound: i64,
+        /// Where, in bytes from the start of what was read, as the syntax refusal's index is.
+        index: usize,
     },
 }
 
 /// A text refused, or a text or a value that a parser's options refuse, of a duration or a period.
 ///
 /// A refusal holds nothing of the text, and a constraint's refusal holds no value. Both variants
-/// are `#[non_exhaustive]`, as those of [`DateTimeError`] are.
+/// are `#[non_exhaustive]`, as those of [`DateTimeParserError`] are.
 ///
 /// ```compile_fail,E0639
-/// use ltr8_datetime::{SpanError, SpanReason};
-/// let _ = SpanError::Syntax { reason: SpanReason::End, index: 0 };
+/// use ltr8_datetime::{SpanParserError, SpanReason};
+/// let _ = SpanParserError::Syntax { reason: SpanReason::End, index: 0 };
 /// ```
 ///
 /// ```compile_fail,E0639
-/// use ltr8_datetime::{Constraint, SpanError};
-/// let _ = SpanError::Constraint { constraint: Constraint::Min };
+/// use ltr8_datetime::{Constraint, SpanParserError};
+/// let _ = SpanParserError::Constraint { constraint: Constraint::Min, bound: None };
 /// ```
 ///
 /// A `match` that names every member is not complete, since a member can be added:
 ///
 /// ```compile_fail,E0004
-/// use ltr8_datetime::SpanError;
-/// fn names(value: SpanError) {
+/// use ltr8_datetime::SpanParserError;
+/// fn names(value: SpanParserError) {
 ///     match value {
-///         SpanError::Syntax{..} => {}
-///         SpanError::Constraint{..} => {}
+///         SpanParserError::Syntax{..} => {}
+///         SpanParserError::Constraint{..} => {}
+///         SpanParserError::Limit{..} => {}
 ///     }
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum SpanError {
+pub enum SpanParserError {
     /// The text is no duration or period.
     #[non_exhaustive]
     Syntax {
@@ -257,10 +278,24 @@ pub enum SpanError {
     Constraint {
         /// The option that is broken.
         constraint: Constraint,
+        /// The figure the text's length was held to, in code points: `min_length` or
+        /// `max_length`, `None` for every other option. It is the option's figure, and nothing of
+        /// the text.
+        bound: Option<usize>,
+    },
+    /// The text passes a limit that no option moves.
+    #[non_exhaustive]
+    Limit {
+        /// Which limit.
+        limit: Limit,
+        /// The figure of the limit the text passed.
+        bound: i64,
+        /// Where, in bytes from the start of what was read, as the syntax refusal's index is.
+        index: usize,
     },
 }
 
-impl fmt::Display for DateTimeError {
+impl fmt::Display for DateTimeParserError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax { reason, index } => {
@@ -270,7 +305,6 @@ impl fmt::Display for DateTimeError {
                     DateTimeReason::Offset => "neither a fraction nor an offset where one belongs",
                     DateTimeReason::End => "the text ends where the form goes on",
                     DateTimeReason::Trailing => "a character after the form is complete",
-                    DateTimeReason::FractionLength => "a fraction of ten digits or more",
                     DateTimeReason::Month => "a month outside 01 to 12",
                     DateTimeReason::Day => "a day that the month does not have",
                     DateTimeReason::Hour => "an hour past 23",
@@ -282,12 +316,13 @@ impl fmt::Display for DateTimeError {
                 })?;
                 write!(f, ", at byte {index}")
             }
-            Self::Constraint { constraint } => constraint_message(*constraint, f),
+            Self::Constraint { constraint, .. } => constraint_message(*constraint, f),
+            Self::Limit { limit, index, .. } => limit_message(*limit, *index, f),
         }
     }
 }
 
-impl fmt::Display for SpanError {
+impl fmt::Display for SpanParserError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Syntax { reason, index } => {
@@ -299,15 +334,22 @@ impl fmt::Display for SpanError {
                     SpanReason::End => "the text ends where the form goes on",
                     SpanReason::Trailing => "a character after the form is complete",
                     SpanReason::Empty => "no component",
-                    SpanReason::FractionLength => "a fraction of ten digits or more",
-                    SpanReason::Magnitude => "a duration past 2^63 - 1 nanoseconds",
-                    SpanReason::MonthsRange => "a period past 32 bits of months",
                 })?;
                 write!(f, ", at byte {index}")
             }
-            Self::Constraint { constraint } => constraint_message(*constraint, f),
+            Self::Constraint { constraint, .. } => constraint_message(*constraint, f),
+            Self::Limit { limit, index, .. } => limit_message(*limit, *index, f),
         }
     }
+}
+
+fn limit_message(limit: Limit, index: usize, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(match limit {
+        Limit::FractionLength => "a fraction of more than nine digits",
+        Limit::Magnitude => "a duration past 2^63 - 1 nanoseconds",
+        Limit::MonthsRange => "a period past 32 bits of months",
+    })?;
+    write!(f, ", at byte {index}")
 }
 
 fn constraint_message(constraint: Constraint, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -323,8 +365,8 @@ fn constraint_message(constraint: Constraint, f: &mut fmt::Formatter<'_>) -> fmt
     })
 }
 
-impl Error for DateTimeError {}
-impl Error for SpanError {}
+impl Error for DateTimeParserError {}
+impl Error for SpanParserError {}
 
 /// A value that a field or a conversion cannot make: a field outside its range, or a duration
 /// that the library's range does not hold.

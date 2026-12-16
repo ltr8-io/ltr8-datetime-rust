@@ -1,15 +1,16 @@
 //! The messages of the refusals, whole, and what they hold of the text, which is nothing.
 
 use ltr8_datetime::{
-    Constraint, Date, DateParser, DateTimeError, DateTimeReason, Duration, DurationParser,
-    OffsetDateTime, OffsetTime, Period, PeriodParser, RangeError, SpanError, SpanReason,
+    Constraint, Date, DateParser, DateTimeParserError, DateTimeReason, Duration, DurationParser,
+    Limit, OffsetDateTime, OffsetTime, Period, PeriodParser, RangeError, SpanParserError,
+    SpanReason,
 };
 
-fn read_date_time(text: &str) -> DateTimeError {
+fn read_date_time(text: &str) -> DateTimeParserError {
     OffsetDateTime::parse(text).unwrap_err()
 }
 
-fn read_span(text: &str) -> SpanError {
+fn read_span(text: &str) -> SpanParserError {
     Duration::parse(text).unwrap_err()
 }
 
@@ -40,11 +41,6 @@ fn a_refusal_of_a_date_or_time_says_what_and_where() {
             "2026-01-01T10:00:00Zx",
             DateTimeReason::Trailing,
             "a character after the form is complete, at byte 20",
-        ),
-        (
-            "2026-01-01T10:00:00.0123456789Z",
-            DateTimeReason::FractionLength,
-            "a fraction of ten digits or more, at byte 29",
         ),
         (
             "2026-13-01T10:00:00Z",
@@ -89,7 +85,7 @@ fn a_refusal_of_a_date_or_time_says_what_and_where() {
     ];
     for (text, reason, message) in table {
         let error = read_date_time(text);
-        let DateTimeError::Syntax { reason: found, .. } = error else {
+        let DateTimeParserError::Syntax { reason: found, .. } = error else {
             panic!("{error:?}")
         };
         assert_eq!(found, reason, "{text}");
@@ -139,20 +135,10 @@ fn a_refusal_of_a_span_says_what_and_where() {
             SpanReason::Trailing,
             "a character after the form is complete, at byte 3",
         ),
-        (
-            "PT0.0123456789S",
-            SpanReason::FractionLength,
-            "a fraction of ten digits or more, at byte 13",
-        ),
-        (
-            "PT9223372036.854775808S",
-            SpanReason::Magnitude,
-            "a duration past 2^63 - 1 nanoseconds, at byte 2",
-        ),
     ];
     for (text, reason, message) in table {
         let error = read_span(text);
-        let SpanError::Syntax { reason: found, .. } = error else {
+        let SpanParserError::Syntax { reason: found, .. } = error else {
             panic!("{error:?}")
         };
         assert_eq!(found, reason, "{text}");
@@ -163,8 +149,9 @@ fn a_refusal_of_a_span_says_what_and_where() {
     let months = Period::parse("P2147483648M").unwrap_err();
     assert!(matches!(
         months,
-        SpanError::Syntax {
-            reason: SpanReason::MonthsRange,
+        SpanParserError::Limit {
+            limit: Limit::MonthsRange,
+            bound: 2_147_483_647,
             index: 1,
             ..
         }
@@ -172,6 +159,58 @@ fn a_refusal_of_a_span_says_what_and_where() {
     assert_eq!(
         months.to_string(),
         "a period past 32 bits of months, at byte 1"
+    );
+    let months = Period::parse("-P2147483649M").unwrap_err();
+    assert!(matches!(
+        months,
+        SpanParserError::Limit {
+            limit: Limit::MonthsRange,
+            bound: -2_147_483_648,
+            index: 2,
+            ..
+        }
+    ));
+    let magnitude = Duration::parse("PT9223372036.854775808S").unwrap_err();
+    assert!(matches!(
+        magnitude,
+        SpanParserError::Limit {
+            limit: Limit::Magnitude,
+            bound: i64::MAX,
+            index: 2,
+            ..
+        }
+    ));
+    assert_eq!(
+        magnitude.to_string(),
+        "a duration past 2^63 - 1 nanoseconds, at byte 2"
+    );
+    let fraction = Duration::parse("PT0.0123456789S").unwrap_err();
+    assert!(matches!(
+        fraction,
+        SpanParserError::Limit {
+            limit: Limit::FractionLength,
+            bound: 9,
+            index: 13,
+            ..
+        }
+    ));
+    assert_eq!(
+        fraction.to_string(),
+        "a fraction of more than nine digits, at byte 13"
+    );
+    let fraction = OffsetDateTime::parse("2026-01-01T10:00:00.0123456789Z").unwrap_err();
+    assert!(matches!(
+        fraction,
+        DateTimeParserError::Limit {
+            limit: Limit::FractionLength,
+            bound: 9,
+            index: 29,
+            ..
+        }
+    ));
+    assert_eq!(
+        format!("{fraction:?}"),
+        "Limit { limit: FractionLength, bound: 9, index: 29 }"
     );
     assert_eq!(
         Period::parse("P1D").unwrap_err().to_string(),
@@ -250,13 +289,19 @@ fn a_refusal_of_an_option_names_it_and_holds_no_value() {
     ];
     for ((constraint, message), answer) in table.into_iter().zip(every) {
         let error = answer.unwrap_err();
-        assert!(
-            matches!(error, SpanError::Constraint { constraint: found, .. } if found == constraint)
-        );
+        let SpanParserError::Constraint {
+            constraint: found,
+            bound,
+            ..
+        } = error
+        else {
+            panic!("{error:?}")
+        };
+        assert_eq!(found, constraint);
         assert_eq!(error.to_string(), message);
         assert_eq!(
             format!("{error:?}"),
-            format!("Constraint {{ constraint: {constraint:?} }}")
+            format!("Constraint {{ constraint: {constraint:?}, bound: {bound:?} }}")
         );
     }
     let date = DateParser::builder()
@@ -265,7 +310,10 @@ fn a_refusal_of_an_option_names_it_and_holds_no_value() {
         .unwrap();
     let error = date.parse("2025-01-01").unwrap_err();
     assert_eq!(error.to_string(), "the value is before min");
-    assert_eq!(format!("{error:?}"), "Constraint { constraint: Min }");
+    assert_eq!(
+        format!("{error:?}"),
+        "Constraint { constraint: Min, bound: None }"
+    );
     assert!(!format!("{error:?}{error}").contains("2025"));
 }
 
