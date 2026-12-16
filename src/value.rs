@@ -45,7 +45,7 @@ pub enum ZReading {
 
 /// A time or a date-time that is written under a reading of `Z`, which [`OffsetTime::text`] and
 /// [`OffsetDateTime::text`] give. It is written by `Display`, into a buffer on the stack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[must_use]
 pub struct Written<T> {
     value: T,
@@ -201,8 +201,8 @@ impl FromStr for Date {
 /// section 5.6's `full-time` writes it.
 ///
 /// It holds its fields as they were written, `10:00:00+19:00` among them, and does not change. The
-/// offset is in minutes, east positive, to `-23:59` and `+23:59`. An offset of 0 is a known 0 or the
-/// unknown offset, which has [`unknown_offset`](Self::unknown_offset) true: under the default
+/// offset is in minutes, east positive, to `-23:59` and `+23:59`. An offset of 0 is a known 0 or
+/// the unknown offset, which has [`unknown_offset`](Self::unknown_offset) true: under the default
 /// [`ZReading`], RFC 9557's, `Z`, `z` and `-00:00` are the unknown offset and `+00:00` is a known
 /// 0.
 ///

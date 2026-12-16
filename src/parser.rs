@@ -412,7 +412,7 @@ parser! {
     ///     Err(DateTimeParserError::Constraint { constraint: Constraint::ExclusiveMax, .. }),
     /// ));
     /// ```
-    DateParser, DateParserBuilder, Date, DateTimeParserError, |text: &[u8], _: ZReading| read::date(text), false
+    DateParser, DateParserBuilder, Date, DateTimeParserError, read::date_of, false
 }
 
 parser! {
@@ -471,7 +471,7 @@ parser! {
     /// where `fraction_digits` is above 9, where `multiple_of` is zero or negative, where `min` and
     /// `exclusive_min` are both set, or `max` and `exclusive_max`, or where the lower bound is
     /// after the upper, or at it where either is exclusive.
-    DurationParser, DurationParserBuilder, Duration, SpanParserError, |text: &[u8], _: ZReading| read::duration(text), true
+    DurationParser, DurationParserBuilder, Duration, SpanParserError, read::duration_of, true
 }
 
 parser! {
@@ -487,7 +487,7 @@ parser! {
     ///
     /// A period is compared by its signed months. Options make no parser in the cases that
     /// [`DurationParser`] lists, but for `fraction_digits`, which a period has not.
-    PeriodParser, PeriodParserBuilder, Period, SpanParserError, |text: &[u8], _: ZReading| read::period(text), true
+    PeriodParser, PeriodParserBuilder, Period, SpanParserError, read::period_of, true
 }
 
 impl DateParserBuilder {

@@ -414,7 +414,7 @@ pub enum RangeError {
     Nanosecond,
     /// An offset outside -1439 to 1439 minutes, which are `-23:59` and `+23:59`.
     OffsetMinutes,
-    /// An unknown offset, `-00:00`, that is not of 0 minutes.
+    /// The unknown offset, which is of 0 minutes, given with an offset that is not.
     UnknownOffset,
     /// A count of nanoseconds past 2^63 - 1 either side of zero, which `i64::MIN` is, or a
     /// `core::time::Duration` past 2^63 - 1 nanoseconds.

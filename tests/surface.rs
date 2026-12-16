@@ -9,7 +9,7 @@ use ltr8_datetime::{
     DateTimeReason, Duration, DurationParser, DurationParserBuilder, Limit, OffsetDateTime,
     OffsetDateTimeParser, OffsetDateTimeParserBuilder, OffsetTime, OffsetTimeParser,
     OffsetTimeParserBuilder, Period, PeriodParser, PeriodParserBuilder, RangeError,
-    SpanParserError, SpanReason,
+    SpanParserError, SpanReason, Written, ZReading,
 };
 
 fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
@@ -23,6 +23,9 @@ fn each_type_is_plain_data() {
     plain::<OffsetDateTime>();
     plain::<Duration>();
     plain::<Period>();
+    plain::<ZReading>();
+    plain::<Written<OffsetTime>>();
+    plain::<Written<OffsetDateTime>>();
     plain::<DateParser>();
     plain::<OffsetTimeParser>();
     plain::<OffsetDateTimeParser>();
@@ -41,6 +44,9 @@ fn each_type_is_plain_data() {
     plain::<RangeError>();
     plain::<BuildError>();
     unwinds::<Date>();
+    unwinds::<ZReading>();
+    unwinds::<Written<OffsetTime>>();
+    unwinds::<Written<OffsetDateTime>>();
     unwinds::<OffsetDateTime>();
     unwinds::<DurationParser>();
     unwinds::<DateTimeParserError>();

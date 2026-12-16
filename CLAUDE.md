@@ -185,8 +185,7 @@ Each is easy to break silently; the test that holds it is named.
 - **A value is written as the contract writes it**: the fewest fraction digits, an offset of 0 as
   the reading of `Z` says (`Z` for the unknown offset and `+00:00` for a known 0 under the default,
   RFC 9557's; `-00:00` and `Z` under RFC 3339's, `ZReading` and `text(z_reading)`), a duration in
-  hours, `PT0S` and `P0M` for zero
-  (`a_value_is_written_as_the_contract_writes_it`,
+  hours, `PT0S` and `P0M` for zero (`a_value_is_written_as_the_contract_writes_it`,
   `every_value_is_written_as_the_second_reading_writes_it_and_reads_back`), padded as a `String` is
   (`a_value_is_padded_as_a_string_is`).
 - **A `Z` is read as `ZReading` says**, RFC 9557's by default: the unknown offset, where RFC 3339's

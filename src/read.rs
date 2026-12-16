@@ -470,3 +470,16 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
         )),
     }
 }
+
+// The readers of the types that have no reading of `Z`, in the shape a parser of every type takes.
+pub(crate) fn date_of(text: &[u8], _: ZReading) -> Result<Date, DateTimeFault> {
+    date(text)
+}
+
+pub(crate) fn duration_of(text: &[u8], _: ZReading) -> Result<Duration, SpanFault> {
+    duration(text)
+}
+
+pub(crate) fn period_of(text: &[u8], _: ZReading) -> Result<Period, SpanFault> {
+    period(text)
+}
