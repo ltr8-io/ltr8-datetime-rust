@@ -832,6 +832,13 @@ fn an_option_given_twice_keeps_the_second() {
     assert_eq!(
         OffsetTimeParser::builder().min(time("10:00:00Z")).build(),
         OffsetTimeParser::builder()
+            .min(time("10:00:00-00:00"))
+            .build()
+    );
+    // A known 0 is another value than the unknown offset, so another bound.
+    assert_ne!(
+        OffsetTimeParser::builder().min(time("10:00:00Z")).build(),
+        OffsetTimeParser::builder()
             .min(time("10:00:00+00:00"))
             .build()
     );

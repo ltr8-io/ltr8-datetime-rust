@@ -20,7 +20,7 @@ Nothing is released yet.
 ```rust
 use ltr8_datetime::{
     Constraint, Date, DateTimeParserError, DateTimeReason, Duration, DurationParser, OffsetDateTime,
-    Period, SpanParserError,
+    OffsetDateTimeParser, Period, SpanParserError, ZReading,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,15 +29,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(moment.date(), Date::new(2026, 12, 15)?);
     assert_eq!(moment.time().nanosecond(), 250_000_000);
     assert_eq!(moment.time().offset_minutes(), 600);
-    // The text is written in the fewest digits, and `Z` where the offset is zero and known.
+    // The text is written in the fewest digits, and `Z` where the offset is not known.
     assert_eq!(OffsetDateTime::parse("2026-12-15T09:30:00.250000000z")?.to_string(),
                "2026-12-15T09:30:00.25Z");
-    // `-00:00` is an offset that is not known, which `Z` is not, and which is a value of its own.
-    let unknown = OffsetDateTime::parse("2026-12-15T09:30:00-00:00")?;
+    // `Z` says that the time is known in UTC and the offset to local time is not (RFC 9557), as
+    // `-00:00` does. `+00:00` is a known offset of 0, and a value of its own.
+    let unknown = OffsetDateTime::parse("2026-12-15T09:30:00Z")?;
     assert!(unknown.time().unknown_offset());
-    assert_ne!(unknown, OffsetDateTime::parse("2026-12-15T09:30:00Z")?);
+    assert_eq!(unknown, OffsetDateTime::parse("2026-12-15T09:30:00-00:00")?);
+    assert_ne!(unknown, OffsetDateTime::parse("2026-12-15T09:30:00+00:00")?);
+    // RFC 3339 as first written reads `Z` as a known 0, and a parser can be told to. The text is
+    // written under the same reading to give back what it said.
+    let first = OffsetDateTimeParser::builder().z_reading(ZReading::Rfc3339).build()?;
+    let known = first.parse("2026-12-15T09:30:00Z")?;
+    assert!(!known.time().unknown_offset());
+    assert_eq!(known.text(ZReading::Rfc3339).to_string(), "2026-12-15T09:30:00Z");
+    assert_eq!(known.to_string(), "2026-12-15T09:30:00+00:00");
 
-    // Two values are equal where their fields are, so `Z` and `-00:00` are two values. Two instants
+    // Two values are equal where their fields are, so `Z` and `+00:00` are two values. Two instants
     // are compared by name.
     let a = OffsetDateTime::parse("2026-01-31T23:30:00-01:00")?;
     let b = OffsetDateTime::parse("2026-02-01T00:30:00Z")?;
@@ -101,12 +110,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Item | What it is |
 |---|---|
 | `Date` | A calendar date, year 0000 to 9999. `new(year, month, day)`, `year()`, `month()`, `day()`, `Ord` |
-| `OffsetTime` | A time of day with its offset, in nanoseconds. `new(hour, minute, second, nanosecond, offset_minutes, unknown_offset)`, the fields by name, `cmp_utc(&other)` |
-| `OffsetDateTime` | A `Date` and an `OffsetTime`. `new(date, time)`, `date()`, `time()`, `epoch_nanoseconds()`, `cmp_instant(&other)` |
+| `OffsetTime` | A time of day with its offset, in nanoseconds. `new(hour, minute, second, nanosecond, offset_minutes, unknown_offset)`, the fields by name, `cmp_utc(&other)`, `text(z_reading)` |
+| `OffsetDateTime` | A `Date` and an `OffsetTime`. `new(date, time)`, `date()`, `time()`, `epoch_nanoseconds()`, `cmp_instant(&other)`, `text(z_reading)` |
+| `ZReading` | How a `Z` is read and written: `Rfc9557`, the default, or `Rfc3339`. `Written<T>` is what `text` gives, which `Display` writes |
 | `Duration` | A signed length of time, to the nanosecond, up to 2^63 - 1 either way. `from_nanoseconds(n)`, `nanoseconds()`, `Ord` |
 | `Period` | A signed number of months, a whole `i32`. `from_months(n)`, `months()`, `Ord` |
 | `T::parse(text)`, `T::is_valid(text)`, `FromStr`, `Display` | On each of the five: the read with the default options, whether a text is one, and the text of a value |
-| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser`, each with `ANY`, `builder()` and a `...Builder` | A reader with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
+| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser`, each with `ANY`, `builder()` and a `...Builder` | A reader with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a time and a date-time `z_reading`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
 | `parser.parse(text)`, `parser.is_valid(text)`, `parser.violation(&value)` | The read, whether, and the option that a value breaks, or none |
 | `DateTimeParserError`, `DateTimeReason`, `SpanParserError`, `SpanReason`, `Constraint`, `Limit`, `RangeError`, `BuildError` | Why a text is refused, which option is broken, which limit is passed, why a value cannot be made, and why options make no parser |
 
@@ -118,7 +128,7 @@ nothing where it refuses is `parse(text).ok()`.
 Every value is a type of this library's own, since the host has none that holds all of them
 exactly: `std::time::Duration` has no negative, and none holds a period. `Duration` converts to and
 from `core::time::Duration` by `TryFrom`, which refuses what the other cannot hold. A time and a
-date-time are not `Ord`, since an order that agrees with `==` would put `Z` and `-00:00` apart and
+date-time are not `Ord`, since an order that agrees with `==` would put `Z` and `+00:00` apart and
 two instants that are one apart too; `cmp_utc` and `cmp_instant` are the orders of the contract.
 Every type is `Copy`, `Eq` and `Hash`, and every constructor, parser and setter is `const`, so a
 `static` holds a parser that uses every option.
@@ -127,9 +137,9 @@ Every type is `Copy`, `Eq` and `Hash`, and every constructor, parser and setter 
 
 - **A date** is `YYYY-MM-DD` of the proleptic Gregorian calendar, the year 0000 a leap year.
 - **A time** is `hh:mm:ss`, a fraction of one to nine digits, and an offset: `Z` or `z`, or a sign
-  and `hh:mm`, to 23:59 either side. `-00:00` is an offset that is not known. A second of 60, a leap
-  second, is refused (`LeapSecond`), and a fraction of ten digits or more passes
-  the limit `FractionLength` at its tenth digit.
+  and `hh:mm`, to 23:59 either side. An offset of 0 is a known 0 or the unknown offset, as the
+  reading of `Z` says (below). A second of 60, a leap second, is refused (`LeapSecond`), and a
+  fraction of ten digits or more passes the limit `FractionLength` at its tenth digit.
 - **A date-time** is a date, `T` or `t`, and a time. A space or a text of a date alone is refused.
 - **A duration** is `[-]P` and either a week alone (`nW`) or an optional `nD` and an optional `T`
   with `nH`, `nM` and `nS` in that order, in whole numbers but for the fraction of the seconds,
@@ -154,6 +164,49 @@ between two points. A duration here is the exact one, of time, and a period is o
 duration with a year or a month in it is no duration, and is a `Component` refusal. The order of two
 times is by time of day at UTC, modulo a day, and of two date-times by instant, which the offset can
 carry before year 0000 or past year 9999: `epoch_nanoseconds` is an `i128` for that.
+
+## The reading of `Z`
+
+An offset is a known number of minutes, 0 included, or the unknown offset: the time is known in
+UTC, and the offset to local time is not. RFC 3339 section 4.3, as first written, gives `-00:00` to
+the unknown offset, and says that `Z` and `+00:00` imply that UTC is the preferred reference.
+[RFC 9557](https://www.rfc-editor.org/rfc/rfc9557) section 2.2 revises it: `Z` says that UTC is
+known and the local offset is not, and `+00:00` alone says that UTC is the preferred reference. A
+trailing `Z` has two meanings, so the reading is a setting, `z_reading`, of the parser of a time and
+of a date-time, and of the writer. The default is the later text's, `ZReading::Rfc9557`.
+
+| Text | `Rfc9557` (the default) | `Rfc3339` |
+|---|---|---|
+| `Z`, `z` | the unknown offset | a known 0 |
+| `+00:00` | a known 0 | a known 0 |
+| `-00:00` | the unknown offset | the unknown offset |
+
+| Value | `Rfc9557` (the default) | `Rfc3339` |
+|---|---|---|
+| the unknown offset | `Z` | `-00:00` |
+| a known 0 | `+00:00` | `Z` |
+
+Every other offset is read and written as `+hh:mm` or `-hh:mm` under both. No setting refuses a
+text, and the reason and the index of every refusal are the same under both. The instant, every
+order and every bound are the same whichever the offset is.
+
+**What follows.** Under the default `Z` and `+00:00` are two values, and `==` tells them apart,
+while `Z` and `-00:00` are one. Almost every date-time in use ends in `Z`, so almost every value
+that is read holds the unknown offset. A caller who needs RFC 3339's reading sets
+`z_reading(ZReading::Rfc3339)`, and then `Z` and `+00:00` are one value.
+
+**The writer.** `to_string()` and `Display` write under `Rfc9557`. `time.text(z_reading)` and
+`date_time.text(z_reading)` write under either: they give a `Written`, which `Display` writes. A
+value does not keep the reading it was read under, so a text read under one setting and written
+under the same gives back the meaning of the text it was read from, and one read under one and
+written under the other changes what the text says. A caller passes the parser's setting to the
+writer.
+
+**Making a value.** `OffsetTime::new(..., offset_minutes, unknown_offset)` takes the choice as an
+argument, so a 0 is known or unknown as the caller says. The standard library has no type for a
+time with an offset, and so this library converts none from a host's value; a conversion added
+later follows the family's rule, that a bare instant is the unknown offset, an offset other than 0
+is known, and a 0 that the host's value cannot tell from the unknown offset is the caller's to say.
 
 ## What it refuses
 
@@ -203,6 +256,7 @@ needs.
 | `max` | a value at the bound or before it | any value |
 | `exclusive_max` | a value before the bound | any value |
 | `multiple_of` | a duration or a period that is a multiple of a positive step | any value |
+| `z_reading` | no value: how a time's or a date-time's `Z` is read, `Rfc9557` or `Rfc3339` | `Rfc9557` |
 
 The options are judged in that order, a length before a fraction and a fraction before a bound, and
 a bound before a step, and a text that is no duration or period is refused for that after its length

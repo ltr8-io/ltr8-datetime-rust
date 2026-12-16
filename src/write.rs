@@ -3,7 +3,7 @@
 
 use core::fmt;
 
-use crate::value::{Date, Duration, OffsetTime, Period};
+use crate::value::{Date, Duration, OffsetTime, Period, ZReading};
 
 const CAPACITY: usize = 40;
 
@@ -73,7 +73,7 @@ impl Text {
         self.number(u64::from(date.day()), 2);
     }
 
-    pub(crate) fn time(&mut self, time: &OffsetTime) {
+    pub(crate) fn time(&mut self, time: &OffsetTime, z_reading: ZReading) {
         self.number(u64::from(time.hour()), 2);
         self.byte(b':');
         self.number(u64::from(time.minute()), 2);
@@ -81,11 +81,18 @@ impl Text {
         self.number(u64::from(time.second()), 2);
         self.fraction(time.nanosecond());
         let minutes = time.offset_minutes();
-        if minutes == 0 && !time.unknown_offset() {
-            self.byte(b'Z');
-            return;
+        if minutes == 0 {
+            // The unknown offset is `Z` under RFC 9557's reading and `-00:00` under RFC 3339's,
+            // and a known 0 is `+00:00` under RFC 9557's and `Z` under RFC 3339's.
+            match (time.unknown_offset(), z_reading) {
+                (true, ZReading::Rfc9557) | (false, ZReading::Rfc3339) => {
+                    self.byte(b'Z');
+                    return;
+                }
+                _ => {}
+            }
         }
-        // An unknown offset is `-00:00`, which is 0 and not negative.
+        // The unknown offset here is `-00:00`, which is 0 and not negative.
         self.byte(if minutes < 0 || time.unknown_offset() {
             b'-'
         } else {
