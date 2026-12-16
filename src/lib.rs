@@ -53,7 +53,7 @@ pub use parser::{
     OffsetDateTimeParserBuilder, OffsetTimeParser, OffsetTimeParserBuilder, PeriodParser,
     PeriodParserBuilder,
 };
-pub use value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
+pub use value::{Date, Duration, OffsetDateTime, OffsetTime, Period, Written, ZReading};
 
 /// Runs the examples of the README as tests.
 #[cfg(doctest)]

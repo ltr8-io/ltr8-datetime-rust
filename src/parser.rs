@@ -5,7 +5,7 @@ use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_
 use crate::error::{BuildError, Constraint, DateTimeParserError, SpanParserError};
 use crate::read;
 use crate::read::Fault;
-use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
+use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period, ZReading};
 
 /// 64 code points, the longest text of a duration or a period that a read admits where no option
 /// says otherwise.
@@ -38,6 +38,7 @@ pub(crate) struct Options<T> {
     fraction_digits: Option<u8>,
     min_length: Option<usize>,
     max_length: Option<usize>,
+    z_reading: ZReading,
 }
 
 impl<T> Options<T> {
@@ -50,6 +51,7 @@ impl<T> Options<T> {
         fraction_digits: None,
         min_length: None,
         max_length: None,
+        z_reading: ZReading::Rfc9557,
     };
 
     /// The options that make no parser, and why. A length is judged where `spans` is true.
@@ -222,6 +224,17 @@ macro_rules! fraction_digits_setter {
     };
 }
 
+macro_rules! z_reading_setter {
+    () => {
+        /// Reads and judges `Z` as the [`ZReading`] says. It admits both and refuses no text, and
+        /// is `Rfc9557` until given. A parser that is not given it reads `Z` as RFC 9557 does.
+        pub const fn z_reading(mut self, z_reading: ZReading) -> Self {
+            self.options.z_reading = z_reading;
+            self
+        }
+    };
+}
+
 macro_rules! span_setters {
     ($value:ty) => {
         /// Admits a text of at least this many code points.
@@ -252,7 +265,7 @@ macro_rules! span_setters {
 macro_rules! parser {
     (
         $(#[$parser_doc:meta])*
-        $parser:ident, $builder:ident, $value:ty, $error:ident, $scan:path, $spans:literal
+        $parser:ident, $builder:ident, $value:ty, $error:ident, $scan:expr, $spans:literal
     ) => {
         $(#[$parser_doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -320,7 +333,7 @@ macro_rules! parser {
                         return Err($error::Constraint { constraint, bound });
                     }
                 }
-                let value = $scan(text).map_err(|fault| match fault {
+                let value = $scan(text, self.options.z_reading).map_err(|fault| match fault {
                     Fault::Syntax(reason, index) => $error::Syntax { reason, index },
                     Fault::Limit(limit, bound, index) => $error::Limit {
                         limit,
@@ -399,7 +412,7 @@ parser! {
     ///     Err(DateTimeParserError::Constraint { constraint: Constraint::ExclusiveMax, .. }),
     /// ));
     /// ```
-    DateParser, DateParserBuilder, Date, DateTimeParserError, read::date, false
+    DateParser, DateParserBuilder, Date, DateTimeParserError, read::date_of, false
 }
 
 parser! {
@@ -410,6 +423,7 @@ parser! {
     /// | `fraction_digits` | a fraction that is a whole number of 10^-n seconds, n from 0 to 9 |
     /// | `min`, `exclusive_min` | a time of day at UTC at or after the bound, or after it |
     /// | `max`, `exclusive_max` | a time of day at UTC at or before the bound, or before it |
+    /// | `z_reading` | no value: how `Z` is read, [`ZReading::Rfc9557`] where it is not set |
     ///
     /// A time is compared by its time of day at UTC, the offset as written taken from it, modulo a
     /// day, which is [`OffsetTime::cmp_utc`]. The options on the value are judged once the text is
@@ -427,6 +441,7 @@ parser! {
     /// | `fraction_digits` | a fraction that is a whole number of 10^-n seconds, n from 0 to 9 |
     /// | `min`, `exclusive_min` | an instant that is the bound's and after, or after it |
     /// | `max`, `exclusive_max` | an instant that is the bound's and before, or before it |
+    /// | `z_reading` | no value: how `Z` is read, [`ZReading::Rfc9557`] where it is not set |
     ///
     /// A date-time is compared by its instant, which is [`OffsetDateTime::cmp_instant`]. The
     /// options on the value are judged once the text is a date-time, in the order of the table.
@@ -456,7 +471,7 @@ parser! {
     /// where `fraction_digits` is above 9, where `multiple_of` is zero or negative, where `min` and
     /// `exclusive_min` are both set, or `max` and `exclusive_max`, or where the lower bound is
     /// after the upper, or at it where either is exclusive.
-    DurationParser, DurationParserBuilder, Duration, SpanParserError, read::duration, true
+    DurationParser, DurationParserBuilder, Duration, SpanParserError, read::duration_of, true
 }
 
 parser! {
@@ -472,7 +487,7 @@ parser! {
     ///
     /// A period is compared by its signed months. Options make no parser in the cases that
     /// [`DurationParser`] lists, but for `fraction_digits`, which a period has not.
-    PeriodParser, PeriodParserBuilder, Period, SpanParserError, read::period, true
+    PeriodParser, PeriodParserBuilder, Period, SpanParserError, read::period_of, true
 }
 
 impl DateParserBuilder {
@@ -482,11 +497,13 @@ impl DateParserBuilder {
 impl OffsetTimeParserBuilder {
     bound_setters!(OffsetTime);
     fraction_digits_setter!();
+    z_reading_setter!();
 }
 
 impl OffsetDateTimeParserBuilder {
     bound_setters!(OffsetDateTime);
     fraction_digits_setter!();
+    z_reading_setter!();
 }
 
 impl DurationParserBuilder {

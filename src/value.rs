@@ -8,6 +8,68 @@ use crate::parser::{DateParser, DurationParser, OffsetDateTimeParser, OffsetTime
 use crate::read::month_length;
 use crate::write::Text;
 
+/// How a trailing `Z` is read and written, of a time and a date-time.
+///
+/// RFC 3339 section 4.3 as first written gives the unknown offset, a time known in UTC whose local
+/// offset is not, to `-00:00`, and says that `Z` and `+00:00` imply that UTC is the preferred
+/// reference. RFC 9557 section 2.2 revises it: `Z` says that UTC is known and the local offset is
+/// not, and `+00:00` alone says that UTC is the preferred reference. So a `Z` has two meanings, and
+/// the reading is a setting of the parser and of the writer. No setting refuses a text, and the
+/// instant, every order and every bound are the same under both.
+///
+/// | Text | `Rfc9557` (the default) | `Rfc3339` |
+/// |---|---|---|
+/// | `Z`, `z` | the unknown offset | a known 0 |
+/// | `+00:00` | a known 0 | a known 0 |
+/// | `-00:00` | the unknown offset | the unknown offset |
+///
+/// | Value | `Rfc9557` (the default) | `Rfc3339` |
+/// |---|---|---|
+/// | the unknown offset | `Z` | `-00:00` |
+/// | a known 0 | `+00:00` | `Z` |
+///
+/// Every other offset is read and written as `+hh:mm` or `-hh:mm` under both. A value does not keep
+/// the reading, so a text read under one setting and written under the same gives back the meaning
+/// of the text it was read from, and one read under one and written under the other changes what
+/// the text says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ZReading {
+    /// RFC 9557's: `Z`, `z` and `-00:00` are the unknown offset, and `+00:00` a known 0. The
+    /// default.
+    #[default]
+    Rfc9557,
+    /// RFC 3339's as first written: `Z`, `z` and `+00:00` are a known 0, and `-00:00` is the
+    /// unknown offset.
+    Rfc3339,
+}
+
+/// A time or a date-time that is written under a reading of `Z`, which [`OffsetTime::text`] and
+/// [`OffsetDateTime::text`] give. It is written by `Display`, into a buffer on the stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct Written<T> {
+    value: T,
+    z_reading: ZReading,
+}
+
+impl fmt::Display for Written<OffsetTime> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = Text::new();
+        text.time(&self.value, self.z_reading);
+        text.pad(f)
+    }
+}
+
+impl fmt::Display for Written<OffsetDateTime> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut text = Text::new();
+        text.date(&self.value.date);
+        text.byte(b'T');
+        text.time(&self.value.time, self.z_reading);
+        text.pad(f)
+    }
+}
+
 const NANOSECONDS_A_SECOND: i128 = 1_000_000_000;
 const NANOSECONDS_A_MINUTE: i128 = 60 * NANOSECONDS_A_SECOND;
 const NANOSECONDS_A_DAY: i128 = 86_400 * NANOSECONDS_A_SECOND;
@@ -139,13 +201,14 @@ impl FromStr for Date {
 /// section 5.6's `full-time` writes it.
 ///
 /// It holds its fields as they were written, `10:00:00+19:00` among them, and does not change. The
-/// offset is in minutes, east positive, to `-23:59` and `+23:59`. `Z`, `z` and `+00:00` are 0, and
-/// `-00:00`, which RFC 3339 section 4.3 gives to an unknown local offset, is 0 with
-/// [`unknown_offset`](Self::unknown_offset) true.
+/// offset is in minutes, east positive, to `-23:59` and `+23:59`. An offset of 0 is a known 0 or
+/// the unknown offset, which has [`unknown_offset`](Self::unknown_offset) true: under the default
+/// [`ZReading`], RFC 9557's, `Z`, `z` and `-00:00` are the unknown offset and `+00:00` is a known
+/// 0.
 ///
-/// `==` compares the fields, so `Z`, `z` and `+00:00` are one value, and so are `.5` and `.50`.
-/// `10:00:00Z` and `11:00:00+01:00` are one time of day at UTC and two values, and so are `Z` and
-/// `-00:00`. So the type is not `Ord`, since its order is level for
+/// `==` compares the fields, so `Z` and `+00:00` are two values under the default reading, `Z` and
+/// `-00:00` are one, and `.5` and `.50` are one. `10:00:00Z` and `11:00:00+01:00` are one time of
+/// day at UTC and two values. So the type is not `Ord`, since its order is level for
 /// two that are not equal. [`cmp_utc`](Self::cmp_utc) is the order, and says that such a pair is
 /// level.
 ///
@@ -269,8 +332,9 @@ impl OffsetTime {
         self.offset_minutes
     }
 
-    /// Whether the offset was written `-00:00`, RFC 3339 section 4.3's unknown local offset. It is
-    /// true of an offset of 0 alone.
+    /// Whether the offset is the unknown offset: the time is known in UTC and the offset to local
+    /// time is not. It is true of an offset of 0 alone. The default [`ZReading`] reads `Z`, `z` and
+    /// `-00:00` so, and `Rfc3339` reads `-00:00` alone so.
     #[must_use]
     pub const fn unknown_offset(&self) -> bool {
         self.unknown_offset
@@ -298,6 +362,26 @@ impl OffsetTime {
         self.nanosecond
     }
 
+    /// The time as text under a reading of `Z`: an offset of 0 is written by it, and every other
+    /// offset as `+hh:mm` or `-hh:mm`. `to_string` and `Display` write under
+    /// [`ZReading::Rfc9557`]. Pass the reading that the text was read under to write it back as
+    /// it was.
+    ///
+    /// ```
+    /// use ltr8_datetime::{OffsetTime, ZReading};
+    ///
+    /// let time = OffsetTime::parse("10:00:00Z")?;
+    /// assert_eq!(time.text(ZReading::Rfc9557).to_string(), "10:00:00Z");
+    /// assert_eq!(time.text(ZReading::Rfc3339).to_string(), "10:00:00-00:00");
+    /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
+    /// ```
+    pub const fn text(&self, z_reading: ZReading) -> Written<Self> {
+        Written {
+            value: *self,
+            z_reading,
+        }
+    }
+
     /// The nanoseconds from midnight, as written.
     const fn local_nanoseconds(&self) -> i128 {
         (self.hour as i128 * 3600 + self.minute as i128 * 60 + self.second as i128)
@@ -323,7 +407,7 @@ impl OffsetTime {
 impl fmt::Display for OffsetTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut text = Text::new();
-        text.time(self);
+        text.time(self, ZReading::Rfc9557);
         text.pad(f)
     }
 }
@@ -434,6 +518,24 @@ impl OffsetDateTime {
     pub(crate) const fn fraction(&self) -> u32 {
         self.time.nanosecond
     }
+
+    /// The date-time as text under a reading of `Z`, as [`OffsetTime::text`] writes a time.
+    /// `to_string` and `Display` write under [`ZReading::Rfc9557`].
+    ///
+    /// ```
+    /// use ltr8_datetime::{OffsetDateTime, ZReading};
+    ///
+    /// let moment = OffsetDateTime::parse("2026-12-15T09:30:00+00:00")?;
+    /// assert_eq!(moment.text(ZReading::Rfc9557).to_string(), "2026-12-15T09:30:00+00:00");
+    /// assert_eq!(moment.text(ZReading::Rfc3339).to_string(), "2026-12-15T09:30:00Z");
+    /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
+    /// ```
+    pub const fn text(&self, z_reading: ZReading) -> Written<Self> {
+        Written {
+            value: *self,
+            z_reading,
+        }
+    }
 }
 
 impl OffsetTime {
@@ -448,7 +550,7 @@ impl fmt::Display for OffsetDateTime {
         let mut text = Text::new();
         text.date(&self.date);
         text.byte(b'T');
-        text.time(&self.time);
+        text.time(&self.time, ZReading::Rfc9557);
         text.pad(f)
     }
 }

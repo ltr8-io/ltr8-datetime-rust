@@ -361,7 +361,8 @@ fn time_line(text: &[u8], at: usize) -> String {
         (0, dot)
     };
     let (minutes, unknown) = match text[after] {
-        b'Z' | b'z' => (0i64, false),
+        // Under the default reading of `Z`, RFC 9557's, a `Z` is the unknown offset.
+        b'Z' | b'z' => (0i64, true),
         sign => {
             let total = (ascii_number(&text[after + 1..after + 3]) * 60
                 + ascii_number(&text[after + 4..after + 6])) as i64;
@@ -395,8 +396,8 @@ fn read_date(text: &[u8]) -> Reading {
     Reading::Accepted(line, String::from_utf8(text.to_vec()).unwrap())
 }
 
-/// The text a time is written as, from its line: the fewest digits of a fraction, `Z` for a known
-/// zero offset and `-00:00` for the unknown one.
+/// The text a time is written as, from its line, under the default reading of `Z`: the fewest
+/// digits of a fraction, `Z` for the unknown offset and `+00:00` for a known zero.
 fn write_time(
     hour: u64,
     minute: u64,
@@ -411,10 +412,10 @@ fn write_time(
         text.push('.');
         text.push_str(digits.trim_end_matches('0'));
     }
-    if minutes == 0 && !unknown {
+    if minutes == 0 && unknown {
         text.push('Z');
     } else {
-        let sign = if minutes < 0 || unknown { '-' } else { '+' };
+        let sign = if minutes < 0 { '-' } else { '+' };
         text.push_str(&format!(
             "{sign}{:02}:{:02}",
             minutes.abs() / 60,

@@ -6,7 +6,7 @@
 //! anything the form holds, and the first is refused where the character stands.
 
 use crate::error::{DateTimeReason, Limit, SpanReason};
-use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
+use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period, ZReading};
 
 /// What a scan refuses: a text that is no value, by a reason and an index, or a text that passes a
 /// limit, by the limit, its figure and an index.
@@ -134,6 +134,7 @@ fn time_value(
     text: &[u8],
     start: usize,
     offset: usize,
+    z_reading: ZReading,
 ) -> Result<OffsetTime, Fault<DateTimeReason>> {
     let hour = number(text, start, 2);
     if hour > 23 {
@@ -171,7 +172,13 @@ fn time_value(
             place += 1;
         }
     }
-    let unknown = sign == b'-' && minutes == 0;
+    // `-00:00` is the unknown offset under both readings. `Z` is, under RFC 9557's and not under
+    // RFC 3339's, and `+00:00` is a known 0 under both.
+    let unknown = match sign {
+        b'-' => minutes == 0,
+        b'+' => false,
+        _ => matches!(z_reading, ZReading::Rfc9557),
+    };
     let offset_minutes = if sign == b'-' { -minutes } else { minutes };
     Ok(OffsetTime::make(
         hour as u8,
@@ -191,13 +198,13 @@ pub(crate) fn date(text: &[u8]) -> Result<Date, DateTimeFault> {
     date_value(text, 0)
 }
 
-pub(crate) fn time(text: &[u8]) -> Result<OffsetTime, DateTimeFault> {
+pub(crate) fn time(text: &[u8], z_reading: ZReading) -> Result<OffsetTime, DateTimeFault> {
     let offset = time_form(text, 0)?;
     fraction_length(0, offset)?;
-    time_value(text, 0, offset)
+    time_value(text, 0, offset, z_reading)
 }
 
-pub(crate) fn date_time(text: &[u8]) -> Result<OffsetDateTime, DateTimeFault> {
+pub(crate) fn date_time(text: &[u8], z_reading: ZReading) -> Result<OffsetDateTime, DateTimeFault> {
     let separator = form(text, 0, b"dddd-dd-dd")?;
     match at(text, separator) {
         None => return Err(Fault::Syntax(DateTimeReason::End, separator)),
@@ -207,7 +214,7 @@ pub(crate) fn date_time(text: &[u8]) -> Result<OffsetDateTime, DateTimeFault> {
     let offset = time_form(text, 11)?;
     fraction_length(11, offset)?;
     let date = date_value(text, 0)?;
-    let time = time_value(text, 11, offset)?;
+    let time = time_value(text, 11, offset, z_reading)?;
     Ok(OffsetDateTime::make(date, time))
 }
 
@@ -462,4 +469,17 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
             sum.past.unwrap_or(0),
         )),
     }
+}
+
+// The readers of the types that have no reading of `Z`, in the shape a parser of every type takes.
+pub(crate) fn date_of(text: &[u8], _: ZReading) -> Result<Date, DateTimeFault> {
+    date(text)
+}
+
+pub(crate) fn duration_of(text: &[u8], _: ZReading) -> Result<Duration, SpanFault> {
+    duration(text)
+}
+
+pub(crate) fn period_of(text: &[u8], _: ZReading) -> Result<Period, SpanFault> {
+    period(text)
 }

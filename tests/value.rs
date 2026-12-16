@@ -169,8 +169,9 @@ fn a_read_holds_the_offset_as_written() {
         let value = time(text);
         (value.offset_minutes(), value.unknown_offset())
     };
-    assert_eq!(at("10:00:00Z"), (0, false));
-    assert_eq!(at("10:00:00z"), (0, false));
+    // Under the default reading of `Z`, RFC 9557's, a `Z` is the unknown offset.
+    assert_eq!(at("10:00:00Z"), (0, true));
+    assert_eq!(at("10:00:00z"), (0, true));
     assert_eq!(at("10:00:00+00:00"), (0, false));
     assert_eq!(at("10:00:00-00:00"), (0, true));
     assert_eq!(at("10:00:00+23:59"), (1439, false));
@@ -185,7 +186,7 @@ fn a_read_holds_the_offset_as_written() {
 fn two_values_are_equal_where_what_was_written_is() {
     let equal = [
         (time("10:00:00Z"), time("10:00:00z")),
-        (time("10:00:00Z"), time("10:00:00+00:00")),
+        (time("10:00:00Z"), time("10:00:00-00:00")),
         (time("10:00:00.5Z"), time("10:00:00.500000000Z")),
     ];
     for (a, b) in equal {
@@ -195,7 +196,7 @@ fn two_values_are_equal_where_what_was_written_is() {
     }
     let level = [
         (time("10:00:00Z"), time("11:00:00+01:00")),
-        (time("10:00:00Z"), time("10:00:00-00:00")),
+        (time("10:00:00Z"), time("10:00:00+00:00")),
     ];
     for (a, b) in &level {
         assert_ne!(a, b, "{a} and {b} are two values");
@@ -208,7 +209,7 @@ fn two_values_are_equal_where_what_was_written_is() {
     // A date-time, likewise: one instant, two values.
     let a = date_time("2026-01-01T00:00:00Z");
     let b = date_time("2025-12-31T23:00:00-01:00");
-    let c = date_time("2026-01-01T00:00:00-00:00");
+    let c = date_time("2026-01-01T00:00:00+00:00");
     assert_ne!(a, b);
     assert_ne!(a, c);
     assert_eq!(a.cmp_instant(&b), Ordering::Equal);
@@ -252,7 +253,7 @@ fn a_hash_follows_every_field() {
     }
     assert_ne!(
         hash_of(&time("10:00:00Z")),
-        hash_of(&time("10:00:00-00:00")),
+        hash_of(&time("10:00:00+00:00")),
         "an unknown offset is a field"
     );
 }
@@ -500,8 +501,8 @@ fn a_value_is_written_as_the_contract_writes_it() {
         ("10:15:30.250000000+05:30", "10:15:30.25+05:30"),
         ("10:15:30.000000000Z", "10:15:30Z"),
         ("10:15:30.100000001z", "10:15:30.100000001Z"),
-        ("10:15:30+00:00", "10:15:30Z"),
-        ("10:15:30-00:00", "10:15:30-00:00"),
+        ("10:15:30+00:00", "10:15:30+00:00"),
+        ("10:15:30-00:00", "10:15:30Z"),
         ("10:15:30-00:01", "10:15:30-00:01"),
         ("10:15:30+23:59", "10:15:30+23:59"),
         ("10:15:30.0000005-18:00", "10:15:30.0000005-18:00"),

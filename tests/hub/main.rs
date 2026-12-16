@@ -8,7 +8,7 @@ use std::path::Path;
 use ltr8_datetime::{
     BuildError, Constraint, Date, DateParser, DateTimeParserError, DateTimeReason, Duration,
     DurationParser, Limit, OffsetDateTime, OffsetDateTimeParser, OffsetTime, OffsetTimeParser,
-    Period, PeriodParser, SpanParserError, SpanReason,
+    Period, PeriodParser, SpanParserError, SpanReason, ZReading,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -112,11 +112,12 @@ impl Val {
         fields
     }
 
-    fn text(&self) -> String {
+    /// The text of the value under the reading of `Z` that a case's writer is given.
+    fn text(&self, z_reading: ZReading) -> String {
         match self {
             Val::Date(value) => value.to_string(),
-            Val::Time(value) => value.to_string(),
-            Val::DateTime(value) => value.to_string(),
+            Val::Time(value) => value.text(z_reading).to_string(),
+            Val::DateTime(value) => value.text(z_reading).to_string(),
             Val::Duration(value) => value.to_string(),
             Val::Period(value) => value.to_string(),
         }
@@ -152,6 +153,7 @@ struct Options {
     max: Option<String>,
     exclusive_max: Option<String>,
     multiple_of: Option<String>,
+    z_reading: Option<ZReading>,
 }
 
 /// A parser of any of the five types.
@@ -180,13 +182,14 @@ enum Asking {
 }
 
 /// The families of the suite and the cases of each, as the hub's README states them.
-const FAMILIES: [(&str, usize); 25] = [
+const FAMILIES: [(&str, usize); 26] = [
     ("choice-duration-forms", 16),
     ("choice-fraction-length", 22),
     ("choice-leap-second", 11),
     ("choice-length-limit", 200),
     ("choice-span-range", 29),
     ("choice-writing", 46),
+    ("choice-z-reading", 812),
     ("date-fields", 428),
     ("date-grammar", 122),
     ("date-time-grammar", 192),
@@ -211,10 +214,10 @@ const FAMILIES: [(&str, usize); 25] = [
 /// The formats and the cases of each.
 const FORMATS: [(&str, usize); 5] = [
     ("date", 872),
-    ("date-time", 843),
+    ("date-time", 1283),
     ("duration", 1061),
     ("period", 599),
-    ("time", 1177),
+    ("time", 1549),
 ];
 
 /// The capabilities the port declares that it lacks, and the cases of each that the README's table
@@ -295,7 +298,7 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skips),
-        (25, 4552, 4518, 34)
+        (26, 5364, 5330, 34)
     );
     // The README's table of capabilities is held to the cases that mark each: the table is what
     // the cases hold, a declaration that marks no case is a failure, and so is a skip that none
@@ -508,8 +511,20 @@ fn a_wrong_answer_fails() {
         text_case(
             "time",
             "10:00:00.5-00:00",
-            accepted(time(500_000_000, 0, true), Some("10:00:00.5-00:00")),
+            accepted(time(500_000_000, 0, true), Some("10:00:00.5Z")),
             none(),
+        ),
+        text_case(
+            "time",
+            "10:00:00.5-00:00",
+            accepted(time(500_000_000, 0, true), Some("10:00:00.5-00:00")),
+            json!({ "z_reading": "rfc3339" }),
+        ),
+        text_case(
+            "time",
+            "10:00:00.5Z",
+            accepted(time(500_000_000, 0, false), Some("10:00:00.5Z")),
+            json!({ "z_reading": "rfc3339" }),
         ),
         text_case(
             "time",
@@ -620,8 +635,14 @@ fn a_wrong_answer_fails() {
         text_case(
             "time",
             "10:00:00.5-00:00",
-            accepted(time(500_000_000, 0, true), Some("10:00:00.5Z")),
+            accepted(time(500_000_000, 0, true), Some("10:00:00.5+00:00")),
             none(),
+        ),
+        text_case(
+            "time",
+            "10:00:00.5Z",
+            accepted(time(500_000_000, 0, true), Some("10:00:00.5Z")),
+            json!({ "z_reading": "rfc3339" }),
         ),
         text_case(
             "time",
@@ -790,7 +811,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
             let value = parser
                 .parse(&text)
                 .map_err(|error| format!("the read refuses an accepted text: {error:?}"))?;
-            accepted_asks(&parser, &value, written)?;
+            accepted_asks(&parser, &value, written, z_reading_of(&case.options)?)?;
         }
         (Answer::Constraint(_), Said::Constraint(name)) => {
             judge_constraint(format, &case.options, &text, name)?;
@@ -801,12 +822,28 @@ fn judge(case: &Case) -> Result<Asking, String> {
 }
 
 /// The questions that every accepted case asks.
-fn accepted_asks(parser: &Parser, value: &Val, written: &str) -> Result<(), String> {
-    if value.text() != written {
+fn accepted_asks(
+    parser: &Parser,
+    value: &Val,
+    written: &str,
+    z_reading: ZReading,
+) -> Result<(), String> {
+    if value.text(z_reading) != written {
         return Err(format!(
             "expected the text {written}, wrote {}",
-            value.text()
+            value.text(z_reading)
         ));
+    }
+    // The plain writer writes under RFC 9557's reading, whatever the parser's.
+    if let Val::Time(time) = value {
+        if time.to_string() != time.text(ZReading::Rfc9557).to_string() {
+            return Err("the plain writer of a time is not RFC 9557's".into());
+        }
+    }
+    if let Val::DateTime(date_time) = value {
+        if date_time.to_string() != date_time.text(ZReading::Rfc9557).to_string() {
+            return Err("the plain writer of a date-time is not RFC 9557's".into());
+        }
     }
     if let Some(constraint) = parser.violation(value) {
         return Err(format!(
@@ -815,10 +852,10 @@ fn accepted_asks(parser: &Parser, value: &Val, written: &str) -> Result<(), Stri
     }
     // The text written reads as the same value, whatever the case's options, and is written the
     // same. It is read with the greatest `max_length`, since the case's own is of the text read.
-    let again = Parser::permissive(value)
+    let again = Parser::permissive(value, z_reading)
         .parse(written.as_bytes())
         .map_err(|error| format!("the text written does not read: {error:?}"))?;
-    if again != *value || again.text() != written {
+    if again != *value || again.text(z_reading) != written {
         return Err("the text written reads as another value, or is written otherwise".into());
     }
     Ok(())
@@ -833,25 +870,24 @@ fn judge_value_written(
     let Answer::Written(written) = &case.answer else {
         return Err("is a value that the writer refuses, a capability the port lacks".into());
     };
-    if !case.options.is_empty() {
-        return Err("is a value with options, which a write takes none of".into());
+    // A write takes the reading of `Z` and no other option.
+    if case.options.keys().any(|name| name != "z_reading") {
+        return Err("is a value with options, which a write takes none of but `z_reading`".into());
     }
+    let z_reading = z_reading_of(&case.options)?;
     let value = make_value(format, fields)?;
-    if value.text() != *written {
+    if value.text(z_reading) != *written {
         return Err(format!(
             "expected the text {written}, wrote {}",
-            value.text()
+            value.text(z_reading)
         ));
     }
-    // The text is the value's in every way a caller asks for it.
-    if value.text() != *written {
-        return Err("the text differs".into());
-    }
-    let again = Parser::permissive(&value)
+    let again = Parser::permissive(&value, z_reading)
         .parse(written.as_bytes())
         .map_err(|error| format!("the text written does not read: {error:?}"))?;
     // A value made from fields as the library holds them is one a read gives, but for the offset
-    // of a time that was not written as read, which is within ±18:00 here and equal as made.
+    // of a time that was not written as read, which is within ±18:00 here and equal as made. It is
+    // read under the reading that wrote it, so the mark comes back.
     if again != value {
         return Err("the text written reads as another value".into());
     }
@@ -903,6 +939,16 @@ fn make_value(format: &str, fields: &Map<String, Value>) -> Result<Val, String> 
     })
 }
 
+/// The reading of `Z` that a case's options name, or the default.
+fn z_reading_of(options: &Map<String, Value>) -> Result<ZReading, String> {
+    match options.get("z_reading") {
+        None => Ok(ZReading::default()),
+        Some(Value::String(name)) if name == "rfc9557" => Ok(ZReading::Rfc9557),
+        Some(Value::String(name)) if name == "rfc3339" => Ok(ZReading::Rfc3339),
+        Some(other) => Err(format!("z_reading is {other}, which is none of the two")),
+    }
+}
+
 /// The judgement of the value that the text reads to, by the case's options: it names the option
 /// that a read of the text names. A constraint on the text, `min_length` or `max_length`, is
 /// judged of no value.
@@ -918,7 +964,7 @@ fn judge_constraint(
     // The text read with every option that names a constraint on the value taken away.
     let on_the_text: Map<String, Value> = options
         .iter()
-        .filter(|(option, _)| matches!(option.as_str(), "min_length" | "max_length"))
+        .filter(|(option, _)| matches!(option.as_str(), "min_length" | "max_length" | "z_reading"))
         .map(|(option, value)| (option.clone(), value.clone()))
         .collect();
     let Made::Parser(reader) = make(format, &on_the_text)? else {
@@ -967,6 +1013,7 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
                 matches!(format, "duration" | "period")
             }
             "fraction_digits" => matches!(format, "time" | "date-time" | "duration"),
+            "z_reading" => matches!(format, "time" | "date-time"),
             _ => false,
         }
     };
@@ -981,6 +1028,7 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
                 | "max"
                 | "exclusive_max"
                 | "multiple_of"
+                | "z_reading"
         );
         if !known {
             return Err(format!(
@@ -1012,6 +1060,7 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
                     },
                 }
             }
+            "z_reading" => made.z_reading = Some(z_reading_of(options)?),
             bound => {
                 let Value::String(text) = value else {
                     return Err(format!("{name} is no text of the format"));
@@ -1097,6 +1146,13 @@ fn parser_of(format: &str, options: &Options) -> Result<Result<Parser, BuildErro
             }
         };
     }
+    macro_rules! z {
+        ($builder:ident) => {
+            if let Some(z_reading) = options.z_reading {
+                $builder = $builder.z_reading(z_reading);
+            }
+        };
+    }
     macro_rules! spans {
         ($builder:ident, $variant:path) => {
             if let Some(min) = options.min_length {
@@ -1118,11 +1174,13 @@ fn parser_of(format: &str, options: &Options) -> Result<Result<Parser, BuildErro
         "time" => {
             let mut builder = build!(OffsetTimeParser::builder(), Val::Time);
             digits!(builder);
+            z!(builder);
             builder.build().map(Parser::Time)
         }
         "date-time" => {
             let mut builder = build!(OffsetDateTimeParser::builder(), Val::DateTime);
             digits!(builder);
+            z!(builder);
             builder.build().map(Parser::DateTime)
         }
         "duration" => {
@@ -1157,11 +1215,21 @@ impl Parser {
 
     /// A parser that admits the text of any value that it can write, for the text written to be
     /// read back.
-    fn permissive(value: &Val) -> Parser {
+    fn permissive(value: &Val, z_reading: ZReading) -> Parser {
         match value {
             Val::Date(_) => Parser::Date(DateParser::ANY),
-            Val::Time(_) => Parser::Time(OffsetTimeParser::ANY),
-            Val::DateTime(_) => Parser::DateTime(OffsetDateTimeParser::ANY),
+            Val::Time(_) => Parser::Time(
+                OffsetTimeParser::builder()
+                    .z_reading(z_reading)
+                    .build()
+                    .expect("a parser of one option"),
+            ),
+            Val::DateTime(_) => Parser::DateTime(
+                OffsetDateTimeParser::builder()
+                    .z_reading(z_reading)
+                    .build()
+                    .expect("a parser of one option"),
+            ),
             Val::Duration(_) => Parser::Duration(DurationParser::ANY),
             Val::Period(_) => Parser::Period(PeriodParser::ANY),
         }
