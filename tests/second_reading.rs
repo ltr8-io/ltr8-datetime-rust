@@ -8,8 +8,8 @@
 mod random;
 
 use ltr8_datetime::{
-    Date, DateTimeError, DateTimeReason, Duration, OffsetDateTime, OffsetTime, Period, SpanError,
-    SpanReason,
+    Date, DateTimeParserError, DateTimeReason, Duration, OffsetDateTime, OffsetTime, Period,
+    SpanParserError, SpanReason,
 };
 use random::Random;
 
@@ -737,7 +737,6 @@ fn reason_of(reason: DateTimeReason) -> &'static str {
         DateTimeReason::Offset => "OFFSET",
         DateTimeReason::End => "END",
         DateTimeReason::Trailing => "TRAILING",
-        DateTimeReason::FractionLength => "FRACTION_LENGTH",
         DateTimeReason::Month => "MONTH",
         DateTimeReason::Day => "DAY",
         DateTimeReason::Hour => "HOUR",
@@ -746,6 +745,15 @@ fn reason_of(reason: DateTimeReason) -> &'static str {
         DateTimeReason::LeapSecond => "LEAP_SECOND",
         DateTimeReason::OffsetHour => "OFFSET_HOUR",
         DateTimeReason::OffsetMinute => "OFFSET_MINUTE",
+        other => panic!("{other:?}"),
+    }
+}
+
+fn limit_of(limit: ltr8_datetime::Limit) -> &'static str {
+    match limit {
+        ltr8_datetime::Limit::FractionLength => "FRACTION_LENGTH",
+        ltr8_datetime::Limit::Magnitude => "MAGNITUDE",
+        ltr8_datetime::Limit::MonthsRange => "MONTHS_RANGE",
         other => panic!("{other:?}"),
     }
 }
@@ -759,9 +767,6 @@ fn span_reason_of(reason: SpanReason) -> &'static str {
         SpanReason::End => "END",
         SpanReason::Trailing => "TRAILING",
         SpanReason::Empty => "EMPTY",
-        SpanReason::FractionLength => "FRACTION_LENGTH",
-        SpanReason::Magnitude => "MAGNITUDE",
-        SpanReason::MonthsRange => "MONTHS_RANGE",
         other => panic!("{other:?}"),
     }
 }
@@ -784,8 +789,11 @@ fn library_date(text: &[u8]) -> Reading {
             format!("{} {} {}", date.year(), date.month(), date.day()),
             date.to_string(),
         ),
-        Err(DateTimeError::Syntax { reason, index, .. }) => {
+        Err(DateTimeParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(reason_of(reason), index)
+        }
+        Err(DateTimeParserError::Limit { limit, index, .. }) => {
+            Reading::Refused(limit_of(limit), index)
         }
         Err(other) => panic!("{other:?}"),
     }
@@ -794,8 +802,11 @@ fn library_date(text: &[u8]) -> Reading {
 fn library_time(text: &[u8]) -> Reading {
     match OffsetTime::parse(text) {
         Ok(time) => Reading::Accepted(time_line_of(&time), time.to_string()),
-        Err(DateTimeError::Syntax { reason, index, .. }) => {
+        Err(DateTimeParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(reason_of(reason), index)
+        }
+        Err(DateTimeParserError::Limit { limit, index, .. }) => {
+            Reading::Refused(limit_of(limit), index)
         }
         Err(other) => panic!("{other:?}"),
     }
@@ -816,8 +827,11 @@ fn library_date_time(text: &[u8]) -> Reading {
                 value.to_string(),
             )
         }
-        Err(DateTimeError::Syntax { reason, index, .. }) => {
+        Err(DateTimeParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(reason_of(reason), index)
+        }
+        Err(DateTimeParserError::Limit { limit, index, .. }) => {
+            Reading::Refused(limit_of(limit), index)
         }
         Err(other) => panic!("{other:?}"),
     }
@@ -832,8 +846,11 @@ fn library_duration(text: &[u8]) -> Reading {
         .unwrap();
     match parser.parse(text) {
         Ok(value) => Reading::Accepted(value.nanoseconds().to_string(), value.to_string()),
-        Err(SpanError::Syntax { reason, index, .. }) => {
+        Err(SpanParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(span_reason_of(reason), index)
+        }
+        Err(SpanParserError::Limit { limit, index, .. }) => {
+            Reading::Refused(limit_of(limit), index)
         }
         Err(other) => panic!("{other:?}"),
     }
@@ -846,8 +863,11 @@ fn library_period(text: &[u8]) -> Reading {
         .unwrap();
     match parser.parse(text) {
         Ok(value) => Reading::Accepted(value.months().to_string(), value.to_string()),
-        Err(SpanError::Syntax { reason, index, .. }) => {
+        Err(SpanParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(span_reason_of(reason), index)
+        }
+        Err(SpanParserError::Limit { limit, index, .. }) => {
+            Reading::Refused(limit_of(limit), index)
         }
         Err(other) => panic!("{other:?}"),
     }

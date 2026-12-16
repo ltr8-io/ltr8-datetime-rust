@@ -3,9 +3,9 @@
 //! with its cases.
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateParser, DateTimeError, Duration, DurationParser,
+    BuildError, Constraint, Date, DateParser, DateTimeParserError, Duration, DurationParser,
     OffsetDateTime, OffsetDateTimeParser, OffsetTime, OffsetTimeParser, Period, PeriodParser,
-    SpanError,
+    SpanParserError,
 };
 
 fn date(text: &str) -> Date {
@@ -24,18 +24,18 @@ fn period(text: &str) -> Period {
     Period::parse(text).unwrap()
 }
 
-fn broken<V>(answer: Result<V, DateTimeError>) -> Option<Constraint> {
+fn broken<V>(answer: Result<V, DateTimeParserError>) -> Option<Constraint> {
     match answer {
         Ok(_) => None,
-        Err(DateTimeError::Constraint { constraint, .. }) => Some(constraint),
+        Err(DateTimeParserError::Constraint { constraint, .. }) => Some(constraint),
         Err(other) => panic!("{other:?} is no refusal of an option"),
     }
 }
 
-fn broken_span<V>(answer: Result<V, SpanError>) -> Option<Constraint> {
+fn broken_span<V>(answer: Result<V, SpanParserError>) -> Option<Constraint> {
     match answer {
         Ok(_) => None,
-        Err(SpanError::Constraint { constraint, .. }) => Some(constraint),
+        Err(SpanParserError::Constraint { constraint, .. }) => Some(constraint),
         Err(other) => panic!("{other:?} is no refusal of an option"),
     }
 }
@@ -463,12 +463,18 @@ fn the_first_option_that_is_broken_is_named() {
         .max_length(3)
         .build()
         .unwrap();
-    assert!(matches!(short.parse("x"), Err(SpanError::Syntax { .. })));
+    assert!(matches!(
+        short.parse("x"),
+        Err(SpanParserError::Syntax { .. })
+    ));
     assert_eq!(
         broken_span(short.parse("PT1S")),
         Some(Constraint::MaxLength)
     );
-    assert!(matches!(short.parse(""), Err(SpanError::Syntax { .. })));
+    assert!(matches!(
+        short.parse(""),
+        Err(SpanParserError::Syntax { .. })
+    ));
 }
 
 /// Options that admit nothing make a parser that refuses every text, and not a refusal to build.

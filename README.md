@@ -19,8 +19,8 @@ Nothing is released yet.
 
 ```rust
 use ltr8_datetime::{
-    Constraint, Date, DateTimeError, DateTimeReason, Duration, DurationParser, OffsetDateTime,
-    Period, SpanError,
+    Constraint, Date, DateTimeParserError, DateTimeReason, Duration, DurationParser, OffsetDateTime,
+    Period, SpanParserError,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A text that is refused has a reason and a byte index, and nothing of the text.
     let refused = Date::parse("2026-02-30").unwrap_err();
-    assert!(matches!(refused, DateTimeError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
+    assert!(matches!(refused, DateTimeParserError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
     assert_eq!(refused.to_string(), "a day that the month does not have, at byte 8");
 
     // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 code
@@ -67,11 +67,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(parser.is_valid("PT90M"));
     assert!(matches!(
         parser.parse("P2D"),
-        Err(SpanError::Constraint { constraint: Constraint::Max, .. })
+        Err(SpanParserError::Constraint { constraint: Constraint::Max, .. })
     ));
     assert!(matches!(
         parser.parse("-P9D"),
-        Err(SpanError::Constraint { constraint: Constraint::Min, .. })
+        Err(SpanParserError::Constraint { constraint: Constraint::Min, .. })
     ));
     Ok(())
 }
@@ -105,7 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `T::parse(text)`, `T::is_valid(text)`, `FromStr`, `Display` | On each of the five: the read with the default options, whether a text is one, and the text of a value |
 | `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser`, each with `ANY`, `builder()` and a `...Builder` | A reader with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
 | `parser.parse(text)`, `parser.is_valid(text)`, `parser.violation(&value)` | The read, whether, and the option that a value breaks, or none |
-| `DateTimeError`, `DateTimeReason`, `SpanError`, `SpanReason`, `Constraint`, `RangeError`, `BuildError` | Why a text is refused, which option is broken, why a value cannot be made, and why options make no parser |
+| `DateTimeParserError`, `DateTimeReason`, `SpanParserError`, `SpanReason`, `Constraint`, `Limit`, `RangeError`, `BuildError` | Why a text is refused, which option is broken, which limit is passed, why a value cannot be made, and why options make no parser |
 
 A text is anything that gives its bytes, `T: AsRef<[u8]> + ?Sized`: a `str`, a `String`, or octets
 that are no UTF-8. An index counts bytes and stands before a character; a range of a larger text is
@@ -125,17 +125,17 @@ Every type is `Copy`, `Eq` and `Hash`, and every constructor, parser and setter 
 - **A date** is `YYYY-MM-DD` of the proleptic Gregorian calendar, the year 0000 a leap year.
 - **A time** is `hh:mm:ss`, a fraction of one to nine digits, and an offset: `Z` or `z`, or a sign
   and `hh:mm`, to 23:59 either side. `-00:00` is an offset that is not known. A second of 60, a leap
-  second, is refused (`LeapSecond`), and a fraction of ten digits or more is refused
-  (`FractionLength`) at its tenth digit.
+  second, is refused (`LeapSecond`), and a fraction of ten digits or more passes
+  the limit `FractionLength` at its tenth digit.
 - **A date-time** is a date, `T` or `t`, and a time. A space or a text of a date alone is refused.
 - **A duration** is `[-]P` and either a week alone (`nW`) or an optional `nD` and an optional `T`
   with `nH`, `nM` and `nS` in that order, in whole numbers but for the fraction of the seconds,
   which is of up to nine digits. Weeks and days count as 7 and 24 hours. It is written in hours,
   with the weeks and the days carried: `P3W` is `PT504H`, and zero is `PT0S`. Its value is a number
-  of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it is refused (`Magnitude`) at the
+  of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it passes the limit `Magnitude` at the
   first digit of the component that passes it.
 - **A period** is `[-]P` and `nY`, `nM`, in that order, in whole numbers. Its value is a number of
-  months, from -2^31 to 2^31 - 1, and a text past it is refused (`MonthsRange`). It is written as
+  months, from -2^31 to 2^31 - 1, and a text past it passes the limit `MonthsRange`. It is written as
   years and months, and zero is `P0M`.
 
 The fields are judged left to right, and the first fault is the one given: the form, then a
@@ -154,18 +154,24 @@ carry before year 0000 or past year 9999: `epoch_nanoseconds` is an `i128` for t
 
 ## What it refuses
 
-A refusal is a `DateTimeError` or a `SpanError`, with a reason and an index of bytes, or a
-constraint. A date, a time or a date-time has no length limit, so a refused one may be a text of any
-length, read to its end in time that grows with it. The reasons of a date, time and date-time are
-`Digit`, `Separator`, `Offset`, `End`, `Trailing`, `FractionLength`, `Month`, `Day`, `Hour`,
-`Minute`, `Second`, `LeapSecond`, `OffsetHour` and `OffsetMinute`. Those of a duration and a period
-are `Digit`, `Designator`, `Component`, `Order`, `End`, `Trailing`, `Empty`, `FractionLength`,
-`Magnitude` and `MonthsRange`. Their names and indexes are the same in every port, and the hub's
-cases hold them.
+A refusal is a `DateTimeParserError` or a `SpanParserError`, the base of every refusal of a parse,
+and one of three kinds: `Syntax { reason, index }`, a text that is no value; `Constraint {
+constraint, bound }`, an option that refuses it; or `Limit { limit, bound, index }`, a text past a
+bound that no option moves, which a caller meets by storing the value another way or reading it with
+another reader. A date, a time or a date-time has no length limit, so a refused one may be a text of
+any length, read to its end in time that grows with it. The reasons of a date, time and date-time
+are `Digit`, `Separator`, `Offset`, `End`, `Trailing`, `Month`, `Day`, `Hour`, `Minute`, `Second`,
+`LeapSecond`, `OffsetHour` and `OffsetMinute`. Those of a duration and a period are `Digit`,
+`Designator`, `Component`, `Order`, `End`, `Trailing` and `Empty`. The limits are `FractionLength`,
+`Magnitude` and `MonthsRange`, and a `Limit`'s `bound` is the figure passed: 9 digits, `i64::MAX`
+nanoseconds, and `i32::MAX` or `i32::MIN` months. A `bound` of a `Constraint` is the length figure
+held to, `min_length` or `max_length`, in code points, and `None` for every other option. Their
+names and indexes are the same in every port, and the hub's cases hold them. A caller keeps a default
+arm, since a later version may add a kind, as it may a reason.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index and the option, and never the text, so it is safe to log. A refusal of an option holds no
-value; `violation` judges one that a caller has. `DateTimeError`, `SpanError` and each reason are
+value; `violation` judges one that a caller has. `DateTimeParserError`, `SpanParserError` and each reason are
 `#[non_exhaustive]`, and each is `Copy`. A minor version may add a reason or a constraint; a caller
 that matches every one keeps a default arm.
 

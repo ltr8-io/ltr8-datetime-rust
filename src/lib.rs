@@ -10,7 +10,7 @@
 //! - Each is read by its own `parse`, or by a parser ([`DateParser`], [`OffsetTimeParser`],
 //!   [`OffsetDateTimeParser`], [`DurationParser`], [`PeriodParser`]) whose options bound the text
 //!   and what is admitted, and each is written by `Display`.
-//! - [`DateTimeError`] and [`SpanError`] say why a text is refused, and where, by a reason and an
+//! - [`DateTimeParserError`] and [`SpanParserError`] say why a text is refused, and where, by a reason and an
 //!   index, or the [`Constraint`] that an option makes. [`RangeError`] says why a value cannot be
 //!   made, and [`BuildError`] why options make no parser.
 //!
@@ -44,7 +44,8 @@ mod value;
 mod write;
 
 pub use error::{
-    BuildError, Constraint, DateTimeError, DateTimeReason, RangeError, SpanError, SpanReason,
+    BuildError, Constraint, DateTimeParserError, DateTimeReason, Limit, RangeError,
+    SpanParserError, SpanReason,
 };
 pub use parser::{
     DateParser, DateParserBuilder, DurationParser, DurationParserBuilder, OffsetDateTimeParser,

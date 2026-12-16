@@ -5,6 +5,14 @@ port; its patch is this port's own.
 
 ## Unreleased
 
+Refs ltr8-io/ltr8-datetime#43. A refusal of a read has three kinds, and a text past a limit is its
+own. `DateTimeError` and `SpanError` are renamed `DateTimeParserError` and `SpanParserError`, the
+base of each family, and gain a `Limit { limit, bound, index }` variant. `Limit` is new, with
+`FractionLength`, `Magnitude` and `MonthsRange`, which leave `DateTimeReason` and `SpanReason`, so
+that a reader that matched them as syntax matches the limit. `Constraint` carries
+`bound: Option<usize>`, the length figure held to. What a writer refuses with `RangeError` is
+unchanged.
+
 The first implementation, which the hub's issue
 [ltr8-io/ltr8-datetime#20](https://github.com/ltr8-io/ltr8-datetime/issues/20) asks for. It reads
 and writes a date, a time with its offset, a date-time with its offset, a duration and a period,

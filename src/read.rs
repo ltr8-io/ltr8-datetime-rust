@@ -5,11 +5,19 @@
 //! A character beyond ASCII is never decoded. Each of its octets is beyond ASCII, so none matches
 //! anything the form holds, and the first is refused where the character stands.
 
-use crate::error::{DateTimeReason, SpanReason};
+use crate::error::{DateTimeReason, Limit, SpanReason};
 use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
 
-pub(crate) type DateTimeFault = (DateTimeReason, usize);
-pub(crate) type SpanFault = (SpanReason, usize);
+/// What a scan refuses: a text that is no value, by a reason and an index, or a text that passes a
+/// limit, by the limit, its figure and an index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault<R> {
+    Syntax(R, usize),
+    Limit(Limit, i64, usize),
+}
+
+pub(crate) type DateTimeFault = Fault<DateTimeReason>;
+pub(crate) type SpanFault = Fault<SpanReason>;
 
 /// The most nanoseconds a duration holds, either side of zero.
 const LONGEST: u128 = i64::MAX as u128;
@@ -33,19 +41,19 @@ fn number(text: &[u8], start: usize, count: usize) -> u32 {
 
 /// Matches the pattern from `start`: `d` is a digit and any other octet is itself. The first
 /// octet that does not match is where the text is refused.
-fn form(text: &[u8], start: usize, pattern: &[u8]) -> Result<usize, DateTimeFault> {
+fn form(text: &[u8], start: usize, pattern: &[u8]) -> Result<usize, Fault<DateTimeReason>> {
     for (step, &wanted) in pattern.iter().enumerate() {
         let place = start + step;
         match at(text, place) {
-            None => return Err((DateTimeReason::End, place)),
+            None => return Err(Fault::Syntax(DateTimeReason::End, place)),
             Some(octet) if wanted == b'd' => {
                 if !is_digit(octet) {
-                    return Err((DateTimeReason::Digit, place));
+                    return Err(Fault::Syntax(DateTimeReason::Digit, place));
                 }
             }
             Some(octet) => {
                 if octet != wanted {
-                    return Err((DateTimeReason::Separator, place));
+                    return Err(Fault::Syntax(DateTimeReason::Separator, place));
                 }
             }
         }
@@ -70,13 +78,15 @@ pub(crate) const fn month_length(year: u16, month: u8) -> u8 {
 }
 
 /// Where a time's offset starts, once the form of the time from `start` is judged.
-fn time_form(text: &[u8], start: usize) -> Result<usize, DateTimeFault> {
+fn time_form(text: &[u8], start: usize) -> Result<usize, Fault<DateTimeReason>> {
     let mut place = form(text, start, b"dd:dd:dd")?;
     if at(text, place) == Some(b'.') {
         place += 1;
         match at(text, place) {
-            None => return Err((DateTimeReason::End, place)),
-            Some(octet) if !is_digit(octet) => return Err((DateTimeReason::Digit, place)),
+            None => return Err(Fault::Syntax(DateTimeReason::End, place)),
+            Some(octet) if !is_digit(octet) => {
+                return Err(Fault::Syntax(DateTimeReason::Digit, place));
+            }
             Some(_) => {}
         }
         while at(text, place).is_some_and(is_digit) {
@@ -85,13 +95,13 @@ fn time_form(text: &[u8], start: usize) -> Result<usize, DateTimeFault> {
     }
     let offset = place;
     place = match at(text, place) {
-        None => return Err((DateTimeReason::End, place)),
+        None => return Err(Fault::Syntax(DateTimeReason::End, place)),
         Some(b'Z' | b'z') => place + 1,
         Some(b'+' | b'-') => form(text, place + 1, b"dd:dd")?,
-        Some(_) => return Err((DateTimeReason::Offset, place)),
+        Some(_) => return Err(Fault::Syntax(DateTimeReason::Offset, place)),
     };
     if place < text.len() {
-        return Err((DateTimeReason::Trailing, place));
+        return Err(Fault::Syntax(DateTimeReason::Trailing, place));
     }
     Ok(offset)
 }
@@ -100,50 +110,54 @@ fn time_form(text: &[u8], start: usize) -> Result<usize, DateTimeFault> {
 fn fraction_length(start: usize, offset: usize) -> Result<(), DateTimeFault> {
     // The fraction's digits are those between the `.` at `start + 8` and the offset.
     if offset > start + 8 && offset - (start + 9) > 9 {
-        return Err((DateTimeReason::FractionLength, start + 18));
+        return Err(Fault::Limit(Limit::FractionLength, 9, start + 18));
     }
     Ok(())
 }
 
-fn date_value(text: &[u8], start: usize) -> Result<Date, DateTimeFault> {
+fn date_value(text: &[u8], start: usize) -> Result<Date, Fault<DateTimeReason>> {
     let month = number(text, start + 5, 2);
     if !(1..=12).contains(&month) {
-        return Err((DateTimeReason::Month, start + 5));
+        return Err(Fault::Syntax(DateTimeReason::Month, start + 5));
     }
     let year = number(text, start, 4);
     let day = number(text, start + 8, 2);
     // The checks above hold the fields to what a `u16` and a `u8` hold.
     let (year, month) = (year as u16, month as u8);
     if day < 1 || day > u32::from(month_length(year, month)) {
-        return Err((DateTimeReason::Day, start + 8));
+        return Err(Fault::Syntax(DateTimeReason::Day, start + 8));
     }
     Ok(Date::make(year, month, day as u8))
 }
 
-fn time_value(text: &[u8], start: usize, offset: usize) -> Result<OffsetTime, DateTimeFault> {
+fn time_value(
+    text: &[u8],
+    start: usize,
+    offset: usize,
+) -> Result<OffsetTime, Fault<DateTimeReason>> {
     let hour = number(text, start, 2);
     if hour > 23 {
-        return Err((DateTimeReason::Hour, start));
+        return Err(Fault::Syntax(DateTimeReason::Hour, start));
     }
     let minute = number(text, start + 3, 2);
     if minute > 59 {
-        return Err((DateTimeReason::Minute, start + 3));
+        return Err(Fault::Syntax(DateTimeReason::Minute, start + 3));
     }
     let second = number(text, start + 6, 2);
     if second == 60 {
-        return Err((DateTimeReason::LeapSecond, start + 6));
+        return Err(Fault::Syntax(DateTimeReason::LeapSecond, start + 6));
     }
     if second > 60 {
-        return Err((DateTimeReason::Second, start + 6));
+        return Err(Fault::Syntax(DateTimeReason::Second, start + 6));
     }
     let sign = text[offset];
     let mut minutes = 0;
     if sign == b'+' || sign == b'-' {
         if number(text, offset + 1, 2) > 23 {
-            return Err((DateTimeReason::OffsetHour, offset + 1));
+            return Err(Fault::Syntax(DateTimeReason::OffsetHour, offset + 1));
         }
         if number(text, offset + 4, 2) > 59 {
-            return Err((DateTimeReason::OffsetMinute, offset + 4));
+            return Err(Fault::Syntax(DateTimeReason::OffsetMinute, offset + 4));
         }
         minutes = (number(text, offset + 1, 2) * 60 + number(text, offset + 4, 2)) as i16;
     }
@@ -172,7 +186,7 @@ fn time_value(text: &[u8], start: usize, offset: usize) -> Result<OffsetTime, Da
 pub(crate) fn date(text: &[u8]) -> Result<Date, DateTimeFault> {
     let end = form(text, 0, b"dddd-dd-dd")?;
     if end < text.len() {
-        return Err((DateTimeReason::Trailing, end));
+        return Err(Fault::Syntax(DateTimeReason::Trailing, end));
     }
     date_value(text, 0)
 }
@@ -186,9 +200,9 @@ pub(crate) fn time(text: &[u8]) -> Result<OffsetTime, DateTimeFault> {
 pub(crate) fn date_time(text: &[u8]) -> Result<OffsetDateTime, DateTimeFault> {
     let separator = form(text, 0, b"dddd-dd-dd")?;
     match at(text, separator) {
-        None => return Err((DateTimeReason::End, separator)),
+        None => return Err(Fault::Syntax(DateTimeReason::End, separator)),
         Some(b'T' | b't') => {}
-        Some(_) => return Err((DateTimeReason::Separator, separator)),
+        Some(_) => return Err(Fault::Syntax(DateTimeReason::Separator, separator)),
     }
     let offset = time_form(text, 11)?;
     fraction_length(11, offset)?;
@@ -249,9 +263,9 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
     let negative = at(text, 0) == Some(b'-');
     let mut place = usize::from(negative);
     match at(text, place) {
-        None => return Err((SpanReason::End, place)),
+        None => return Err(Fault::Syntax(SpanReason::End, place)),
         Some(b'P') => place += 1,
-        Some(_) => return Err((SpanReason::Designator, place)),
+        Some(_) => return Err(Fault::Syntax(SpanReason::Designator, place)),
     }
     let mut sum = Sum {
         total: 0,
@@ -264,11 +278,11 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
         let start = place;
         place = digits_end(text, place);
         let unit = match at(text, place) {
-            None => return Err((SpanReason::End, place)),
+            None => return Err(Fault::Syntax(SpanReason::End, place)),
             Some(b'W') => 7 * 86_400 * NANOSECONDS,
             Some(b'D') => 86_400 * NANOSECONDS,
-            Some(b'Y' | b'M') => return Err((SpanReason::Component, place)),
-            Some(_) => return Err((SpanReason::Designator, place)),
+            Some(b'Y' | b'M') => return Err(Fault::Syntax(SpanReason::Component, place)),
+            Some(_) => return Err(Fault::Syntax(SpanReason::Designator, place)),
         };
         let week = text[place] == b'W';
         sum.add(
@@ -279,13 +293,13 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
         any = true;
         place += 1;
         if week && place < end {
-            return Err((SpanReason::Trailing, place));
+            return Err(Fault::Syntax(SpanReason::Trailing, place));
         }
     }
     // The time part: `T`, then hours, minutes and seconds, each once and in that order.
     if place < end {
         if text[place] != b'T' {
-            return Err((
+            return Err(Fault::Syntax(
                 if any {
                     SpanReason::Designator
                 } else {
@@ -296,33 +310,35 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
         }
         place += 1;
         if place == end && any {
-            return Err((SpanReason::End, place));
+            return Err(Fault::Syntax(SpanReason::End, place));
         }
         let mut passed = 0;
         while place < end {
             if !is_digit(text[place]) {
-                return Err((SpanReason::Digit, place));
+                return Err(Fault::Syntax(SpanReason::Digit, place));
             }
             let start = place;
             place = digits_end(text, place);
             let Some(mut designator) = at(text, place) else {
-                return Err((SpanReason::End, place));
+                return Err(Fault::Syntax(SpanReason::End, place));
             };
             let mut part = 0;
             let whole_end = place;
             if designator == b'.' {
                 place += 1;
                 match at(text, place) {
-                    None => return Err((SpanReason::End, place)),
-                    Some(octet) if !is_digit(octet) => return Err((SpanReason::Digit, place)),
+                    None => return Err(Fault::Syntax(SpanReason::End, place)),
+                    Some(octet) if !is_digit(octet) => {
+                        return Err(Fault::Syntax(SpanReason::Digit, place));
+                    }
                     Some(_) => {}
                 }
                 fraction_at = Some(place);
                 let fraction_end = digits_end(text, place);
                 match at(text, fraction_end) {
-                    None => return Err((SpanReason::End, fraction_end)),
+                    None => return Err(Fault::Syntax(SpanReason::End, fraction_end)),
                     Some(b'S') => {}
-                    Some(_) => return Err((SpanReason::Designator, fraction_end)),
+                    Some(_) => return Err(Fault::Syntax(SpanReason::Designator, fraction_end)),
                 }
                 part = fraction(text, place, fraction_end);
                 place = fraction_end;
@@ -332,10 +348,10 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
                 b'H' => (1, 3600 * NANOSECONDS),
                 b'M' => (2, 60 * NANOSECONDS),
                 b'S' => (3, NANOSECONDS),
-                _ => return Err((SpanReason::Designator, place)),
+                _ => return Err(Fault::Syntax(SpanReason::Designator, place)),
             };
             if rank <= passed {
-                return Err((SpanReason::Order, place));
+                return Err(Fault::Syntax(SpanReason::Order, place));
             }
             sum.add(
                 component(text, start, whole_end)
@@ -352,16 +368,16 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
             }
         }
         if place < end {
-            return Err((SpanReason::Trailing, place));
+            return Err(Fault::Syntax(SpanReason::Trailing, place));
         }
     }
     if !any {
-        return Err((SpanReason::Empty, end));
+        return Err(Fault::Syntax(SpanReason::Empty, end));
     }
     // The fraction is judged after the form, and before the magnitude.
     if let Some(first) = fraction_at {
         if at(text, first + 9).is_some_and(is_digit) {
-            return Err((SpanReason::FractionLength, first + 9));
+            return Err(Fault::Limit(Limit::FractionLength, 9, first + 9));
         }
     }
     match i64::try_from(sum.total) {
@@ -372,7 +388,11 @@ pub(crate) fn duration(text: &[u8]) -> Result<Duration, SpanFault> {
         } else {
             nanoseconds
         })),
-        Err(_) => Err((SpanReason::Magnitude, sum.past.unwrap_or(0))),
+        Err(_) => Err(Fault::Limit(
+            Limit::Magnitude,
+            i64::MAX,
+            sum.past.unwrap_or(0),
+        )),
     }
 }
 
@@ -381,9 +401,9 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
     let negative = at(text, 0) == Some(b'-');
     let mut place = usize::from(negative);
     match at(text, place) {
-        None => return Err((SpanReason::End, place)),
+        None => return Err(Fault::Syntax(SpanReason::End, place)),
         Some(b'P') => place += 1,
-        Some(_) => return Err((SpanReason::Designator, place)),
+        Some(_) => return Err(Fault::Syntax(SpanReason::Designator, place)),
     }
     // A period may reach -2^31, which is one past what it reaches the other way.
     let limit: u128 = if negative { 1 << 31 } else { (1 << 31) - 1 };
@@ -394,24 +414,24 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
     let mut passed = 0;
     while place < end {
         if text[place] == b'T' {
-            return Err((SpanReason::Component, place));
+            return Err(Fault::Syntax(SpanReason::Component, place));
         }
         if !is_digit(text[place]) {
-            return Err((SpanReason::Digit, place));
+            return Err(Fault::Syntax(SpanReason::Digit, place));
         }
         let start = place;
         place = digits_end(text, place);
         let Some(designator) = at(text, place) else {
-            return Err((SpanReason::End, place));
+            return Err(Fault::Syntax(SpanReason::End, place));
         };
         let (rank, months) = match designator {
             b'Y' => (1, 12),
             b'M' => (2, 1),
-            b'W' | b'D' => return Err((SpanReason::Component, place)),
-            _ => return Err((SpanReason::Designator, place)),
+            b'W' | b'D' => return Err(Fault::Syntax(SpanReason::Component, place)),
+            _ => return Err(Fault::Syntax(SpanReason::Designator, place)),
         };
         if rank <= passed {
-            return Err((SpanReason::Order, place));
+            return Err(Fault::Syntax(SpanReason::Order, place));
         }
         sum.add(
             component(text, start, place).saturating_mul(months),
@@ -425,10 +445,10 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
         }
     }
     if place < end {
-        return Err((SpanReason::Trailing, place));
+        return Err(Fault::Syntax(SpanReason::Trailing, place));
     }
     if passed == 0 {
-        return Err((SpanReason::Empty, end));
+        return Err(Fault::Syntax(SpanReason::Empty, end));
     }
     let signed = i64::try_from(sum.total)
         .ok()
@@ -436,6 +456,10 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
         .and_then(|months| i32::try_from(months).ok());
     match signed {
         Some(months) => Ok(Period::from_months(months)),
-        None => Err((SpanReason::MonthsRange, sum.past.unwrap_or(0))),
+        None => Err(Fault::Limit(
+            Limit::MonthsRange,
+            i64::from(if negative { i32::MIN } else { i32::MAX }),
+            sum.past.unwrap_or(0),
+        )),
     }
 }

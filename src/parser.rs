@@ -2,8 +2,9 @@ use core::fmt;
 
 use ltr8_unicode_units::{is_longer_than_code_points_bytes, is_shorter_than_code_points_bytes};
 
-use crate::error::{BuildError, Constraint, DateTimeError, SpanError};
+use crate::error::{BuildError, Constraint, DateTimeParserError, SpanParserError};
 use crate::read;
+use crate::read::Fault;
 use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
 
 /// 64 code points, the longest text of a duration or a period that a read admits where no option
@@ -105,14 +106,19 @@ impl<T> Options<T> {
         Ok(())
     }
 
+    /// The most code points a duration's or a period's text may hold.
+    const fn max(&self) -> usize {
+        match self.max_length {
+            Some(max) => max,
+            None => MAX_LENGTH,
+        }
+    }
+
     /// The option that the length of a text breaks, `min_length` first, counted in code points: a
     /// character of any width is one, and so is each maximal subpart of octets that are no UTF-8.
     /// A text whose length in octets settles the answer is not read.
     fn length_violation(&self, text: &[u8]) -> Option<Constraint> {
-        let max = match self.max_length {
-            Some(max) => max,
-            None => MAX_LENGTH,
-        };
+        let max = self.max();
         if self
             .min_length
             .is_some_and(|min| is_shorter_than_code_points_bytes(text, min))
@@ -307,13 +313,26 @@ macro_rules! parser {
             fn check(&self, text: &[u8]) -> Result<$value, $error> {
                 if $spans {
                     if let Some(constraint) = self.options.length_violation(text) {
-                        return Err($error::Constraint { constraint });
+                        let bound = match constraint {
+                            Constraint::MinLength => self.options.min_length,
+                            _ => Some(self.options.max()),
+                        };
+                        return Err($error::Constraint { constraint, bound });
                     }
                 }
-                let value =
-                    $scan(text).map_err(|(reason, index)| $error::Syntax { reason, index })?;
+                let value = $scan(text).map_err(|fault| match fault {
+                    Fault::Syntax(reason, index) => $error::Syntax { reason, index },
+                    Fault::Limit(limit, bound, index) => $error::Limit {
+                        limit,
+                        bound,
+                        index,
+                    },
+                })?;
                 match self.violation(&value) {
-                    Some(constraint) => Err($error::Constraint { constraint }),
+                    Some(constraint) => Err($error::Constraint {
+                        constraint,
+                        bound: None,
+                    }),
                     None => Ok(value),
                 }
             }
@@ -355,7 +374,7 @@ parser! {
     /// at it where either is exclusive.
     ///
     /// ```
-    /// use ltr8_datetime::{Constraint, Date, DateParser, DateTimeError};
+    /// use ltr8_datetime::{Constraint, Date, DateParser, DateTimeParserError};
     ///
     /// const START: Date = match Date::new(2026, 1, 1) {
     ///     Ok(date) => date,
@@ -377,10 +396,10 @@ parser! {
     /// assert!(THIS_YEAR.is_valid("2026-12-31"));
     /// assert!(matches!(
     ///     THIS_YEAR.parse("2027-01-01"),
-    ///     Err(DateTimeError::Constraint { constraint: Constraint::ExclusiveMax, .. }),
+    ///     Err(DateTimeParserError::Constraint { constraint: Constraint::ExclusiveMax, .. }),
     /// ));
     /// ```
-    DateParser, DateParserBuilder, Date, DateTimeError, read::date, false
+    DateParser, DateParserBuilder, Date, DateTimeParserError, read::date, false
 }
 
 parser! {
@@ -397,7 +416,7 @@ parser! {
     /// a time, in the order of the table. Options make no parser where `fraction_digits` is above
     /// 9, where `min` and `exclusive_min` are both set, or `max` and `exclusive_max`, or where the
     /// lower bound is after the upper, or at it where either is exclusive.
-    OffsetTimeParser, OffsetTimeParserBuilder, OffsetTime, DateTimeError, read::time, false
+    OffsetTimeParser, OffsetTimeParserBuilder, OffsetTime, DateTimeParserError, read::time, false
 }
 
 parser! {
@@ -412,7 +431,7 @@ parser! {
     /// A date-time is compared by its instant, which is [`OffsetDateTime::cmp_instant`]. The
     /// options on the value are judged once the text is a date-time, in the order of the table.
     /// Options make no parser in the cases that [`OffsetTimeParser`] lists.
-    OffsetDateTimeParser, OffsetDateTimeParserBuilder, OffsetDateTime, DateTimeError,
+    OffsetDateTimeParser, OffsetDateTimeParserBuilder, OffsetDateTime, DateTimeParserError,
     read::date_time, false
 }
 
@@ -437,7 +456,7 @@ parser! {
     /// where `fraction_digits` is above 9, where `multiple_of` is zero or negative, where `min` and
     /// `exclusive_min` are both set, or `max` and `exclusive_max`, or where the lower bound is
     /// after the upper, or at it where either is exclusive.
-    DurationParser, DurationParserBuilder, Duration, SpanError, read::duration, true
+    DurationParser, DurationParserBuilder, Duration, SpanParserError, read::duration, true
 }
 
 parser! {
@@ -453,7 +472,7 @@ parser! {
     ///
     /// A period is compared by its signed months. Options make no parser in the cases that
     /// [`DurationParser`] lists, but for `fraction_digits`, which a period has not.
-    PeriodParser, PeriodParserBuilder, Period, SpanError, read::period, true
+    PeriodParser, PeriodParserBuilder, Period, SpanParserError, read::period, true
 }
 
 impl DateParserBuilder {

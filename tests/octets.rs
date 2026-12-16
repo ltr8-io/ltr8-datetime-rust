@@ -3,8 +3,8 @@
 //! a range of a larger text and with a fault before it.
 
 use ltr8_datetime::{
-    Date, DateTimeError, DateTimeReason, Duration, OffsetDateTime, OffsetTime, Period, SpanError,
-    SpanReason,
+    Date, DateTimeParserError, DateTimeReason, Duration, OffsetDateTime, OffsetTime, Period,
+    SpanParserError, SpanReason,
 };
 
 /// The reason and the index of a refusal of any of the five, by their names.
@@ -12,10 +12,12 @@ fn refusal<T, E: Into<Any>>(answer: Result<T, E>) -> Option<(&'static str, usize
     match answer {
         Ok(_) => None,
         Err(error) => match error.into() {
-            Any::DateTime(DateTimeError::Syntax { reason, index, .. }) => {
+            Any::DateTime(DateTimeParserError::Syntax { reason, index, .. }) => {
                 Some((date_time_name(reason), index))
             }
-            Any::Span(SpanError::Syntax { reason, index, .. }) => Some((span_name(reason), index)),
+            Any::Span(SpanParserError::Syntax { reason, index, .. }) => {
+                Some((span_name(reason), index))
+            }
             other => panic!("{other:?}"),
         },
     }
@@ -23,16 +25,16 @@ fn refusal<T, E: Into<Any>>(answer: Result<T, E>) -> Option<(&'static str, usize
 
 #[derive(Debug)]
 enum Any {
-    DateTime(DateTimeError),
-    Span(SpanError),
+    DateTime(DateTimeParserError),
+    Span(SpanParserError),
 }
-impl From<DateTimeError> for Any {
-    fn from(error: DateTimeError) -> Self {
+impl From<DateTimeParserError> for Any {
+    fn from(error: DateTimeParserError) -> Self {
         Any::DateTime(error)
     }
 }
-impl From<SpanError> for Any {
-    fn from(error: SpanError) -> Self {
+impl From<SpanParserError> for Any {
+    fn from(error: SpanParserError) -> Self {
         Any::Span(error)
     }
 }
@@ -227,7 +229,7 @@ fn an_index_counts_bytes() {
     let error = Date::parse("2026-0\u{e9}-01").unwrap_err();
     assert!(matches!(
         error,
-        DateTimeError::Syntax {
+        DateTimeParserError::Syntax {
             index: 6,
             reason: DateTimeReason::Digit,
             ..
@@ -236,7 +238,7 @@ fn an_index_counts_bytes() {
     let error = Duration::parse("PT1\u{20ac}").unwrap_err();
     assert!(matches!(
         error,
-        SpanError::Syntax {
+        SpanParserError::Syntax {
             index: 3,
             reason: SpanReason::Designator,
             ..
