@@ -53,7 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // A text that is refused has a reason and a byte index, and nothing of the text.
     let refused = Date::parse("2026-02-30").unwrap_err();
-    assert!(matches!(refused, DateTimeParserError::Syntax { reason: DateTimeReason::Day, index: 8, .. }));
+    assert!(matches!(
+        refused,
+        DateTimeParserError::Syntax { reason: DateTimeReason::Day, index: 8, .. }
+    ));
     assert_eq!(refused.to_string(), "a day that the month does not have, at byte 8");
 
     // A parser limits what it reads: whole seconds, from zero to a day, and no more than 32 code
@@ -132,11 +135,11 @@ Every type is `Copy`, `Eq` and `Hash`, and every constructor, parser and setter 
   with `nH`, `nM` and `nS` in that order, in whole numbers but for the fraction of the seconds,
   which is of up to nine digits. Weeks and days count as 7 and 24 hours. It is written in hours,
   with the weeks and the days carried: `P3W` is `PT504H`, and zero is `PT0S`. Its value is a number
-  of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it passes the limit `Magnitude` at the
-  first digit of the component that passes it.
+  of nanoseconds from -(2^63 - 1) to 2^63 - 1, and a text past it passes the limit `Magnitude` at
+  the first digit of the component that passes it.
 - **A period** is `[-]P` and `nY`, `nM`, in that order, in whole numbers. Its value is a number of
-  months, from -2^31 to 2^31 - 1, and a text past it passes the limit `MonthsRange`. It is written as
-  years and months, and zero is `P0M`.
+  months, from -2^31 to 2^31 - 1, and a text past it passes the limit `MonthsRange`. It is written
+  as years and months, and zero is `P0M`.
 
 The fields are judged left to right, and the first fault is the one given: the form, then a
 fraction of too many digits, then the month, the day, the hour, the minute, the second, the offset's
@@ -166,14 +169,14 @@ are `Digit`, `Separator`, `Offset`, `End`, `Trailing`, `Month`, `Day`, `Hour`, `
 `Magnitude` and `MonthsRange`, and a `Limit`'s `bound` is the figure passed: 9 digits, `i64::MAX`
 nanoseconds, and `i32::MAX` or `i32::MIN` months. A `bound` of a `Constraint` is the length figure
 held to, `min_length` or `max_length`, in code points, and `None` for every other option. Their
-names and indexes are the same in every port, and the hub's cases hold them. A caller keeps a default
-arm, since a later version may add a kind, as it may a reason.
+names and indexes are the same in every port, and the hub's cases hold them. A caller keeps a
+default arm, since a later version may add a kind, as it may a reason.
 
 **A refusal holds nothing of the text.** Its message, its `Debug` and its fields have the reason,
 the index and the option, and never the text, so it is safe to log. A refusal of an option holds no
-value; `violation` judges one that a caller has. `DateTimeParserError`, `SpanParserError` and each reason are
-`#[non_exhaustive]`, and each is `Copy`. A minor version may add a reason or a constraint; a caller
-that matches every one keeps a default arm.
+value; `violation` judges one that a caller has. `DateTimeParserError`, `SpanParserError` and each
+reason are `#[non_exhaustive]`, and each is `Copy`. A minor version may add a reason or a
+constraint; a caller that matches every one keeps a default arm.
 
 **A value that is made, and not read,** is refused by `RangeError` where a field is out of range: a
 day the month does not have, an hour of 24, an offset past 23:59, an unknown offset that is not

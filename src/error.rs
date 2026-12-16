@@ -65,9 +65,9 @@ pub enum DateTimeReason {
 
 /// Why a text is refused as no duration or period.
 ///
-/// The index counts bytes. The form is judged from the left first. A fraction of ten digits or more,
-/// a duration past 2^63 - 1 nanoseconds and a period past 32 bits of months are each a [`Limit`], and
-/// no reason.
+/// The index counts bytes. The form is judged from the left first. A fraction of ten digits or
+/// more, a duration past 2^63 - 1 nanoseconds and a period past 32 bits of months are each a
+/// [`Limit`], and no reason.
 ///
 /// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
 /// `match` that names every member is not complete:
@@ -257,6 +257,7 @@ pub enum DateTimeParserError {
 ///     match value {
 ///         SpanParserError::Syntax{..} => {}
 ///         SpanParserError::Constraint{..} => {}
+///         SpanParserError::Limit{..} => {}
 ///     }
 /// }
 /// ```
