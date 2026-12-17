@@ -13,7 +13,18 @@ It is the Rust port of the ltr8-datetime project, one library in several languag
 [ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime). The documentation of the ltr8
 libraries is published at https://ltr8.io.
 
-Nothing is released yet.
+## Install
+
+```sh
+cargo add ltr8-datetime
+```
+
+Or in `Cargo.toml`:
+
+```toml
+[dependencies]
+ltr8-datetime = "1.0"
+```
 
 ## Use
 
@@ -317,7 +328,7 @@ Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and has one dependen
 `ltr8-unicode-units`, of the same family, which a test checks. It needs `alloc` through that
 dependency, whose crate has an unconditional `extern crate alloc`, so a `no_std` program needs a
 global allocator. The crate allocates nothing, and the dependency's functions that it calls allocate
-nothing. It is not published, and has no version.
+nothing.
 
 ## Building
 
@@ -361,4 +372,4 @@ against RFC 3339.
 
 Copyright (c) 2026, [Litterat Pty Ltd](https://litterat.io).
 
-Apache License 2.0; see [LICENSE](LICENSE).
+Apache License 2.0; see [LICENSE](https://github.com/ltr8-io/ltr8-datetime-rust/blob/main/LICENSE).
