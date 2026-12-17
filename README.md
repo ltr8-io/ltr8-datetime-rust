@@ -326,9 +326,9 @@ text is written to a buffer on the stack of 40 octets.
 
 Rust 1.85 or later, edition 2024. The crate is `#![no_std]` and has one dependency,
 `ltr8-unicode-units`, of the same family, which a test checks. It needs `alloc` through that
-dependency, whose crate has an unconditional `extern crate alloc`, so a `no_std` program needs a
-global allocator. The crate allocates nothing, and the dependency's functions that it calls allocate
-nothing.
+dependency, which this crate takes with its default `alloc` feature and which declares `extern crate
+alloc`, so a `no_std` program needs a global allocator. The crate allocates nothing, and the
+dependency's functions that it calls allocate nothing.
 
 ## Building
 

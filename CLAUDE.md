@@ -115,10 +115,11 @@ major version is the project's, released in every port together under the hub's
 
 - One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
   only dev-dependency, at 1.0.30, the oldest that is tested (`scripts/test-lowest.sh`).
-  `#![no_std]`, and `alloc` only through that dependency, whose crate has an unconditional `extern
-  crate alloc`, and no unsafe code in the library, which `src/lib.rs` forbids by a line a test
-  requires (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it
-  elsewhere, and `tests/allocations.rs` alone allows it, for an allocator that counts.
+  `#![no_std]`, and `alloc` only through that dependency, which this crate takes with its default
+  `alloc` feature and which declares `extern crate alloc`, and no unsafe code in the library, which
+  `src/lib.rs` forbids by a line a test requires
+  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it elsewhere,
+  and `tests/allocations.rs` alone allows it, for an allocator that counts.
 - **A comment says why, never what.** Present tense, current contract: no dates, no "used to", no
   "no longer". An edit deletes the comments it makes untrue. The public surface is the one place a
   comment says what.
