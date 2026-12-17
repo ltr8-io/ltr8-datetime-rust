@@ -131,7 +131,7 @@ fn the_crate_depends_on_the_family_alone_and_holds_no_unsafe() {
     let block = &block[..block.find("\n\n").unwrap_or(block.len())];
     assert_eq!(
         block,
-        "name = \"ltr8-datetime\"\nversion = \"0.0.0\"\ndependencies = [\n \"ltr8-unicode-units\",\n \"serde_json\",\n]"
+        "name = \"ltr8-datetime\"\nversion = \"1.0.0\"\ndependencies = [\n \"ltr8-unicode-units\",\n \"serde_json\",\n]"
     );
 }
 

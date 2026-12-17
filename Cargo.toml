@@ -1,8 +1,6 @@
 [package]
 name = "ltr8-datetime"
-# No version is agreed, and nothing is published. The owner sets both.
-version = "0.0.0"
-publish = false
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Dates, times and durations for Rust: read and write RFC 3339 and the durations cut from its Appendix A"
