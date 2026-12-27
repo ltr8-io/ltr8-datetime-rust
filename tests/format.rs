@@ -342,6 +342,41 @@ fn a_write_is_held_to_the_length_of_its_own_spelling() {
     );
     assert!(!three.is_writable(day));
     assert!(!three.is_writable_parts(day.nanoseconds()));
+    // The length is judged before the options on the value, as a read judges it first.
+    let bounded = DurationFormat::builder()
+        .max_length(3)
+        .max(duration("PT0S"))
+        .fraction_digits(0)
+        .build()
+        .unwrap();
+    refused!(
+        bounded.write(&mut text, day),
+        SpanParserError::Length {
+            constraint: Constraint::MaxLength,
+            count: 5,
+            bound: 3,
+        }
+    );
+    refused!(
+        bounded.write(&mut text, duration("PT1S")),
+        SpanParserError::Length {
+            constraint: Constraint::MaxLength,
+            count: 4,
+            bound: 3,
+        }
+    );
+    refused!(
+        DurationFormat::builder()
+            .max_length(4)
+            .max(duration("PT0S"))
+            .build()
+            .unwrap()
+            .write(&mut text, duration("PT1S")),
+        SpanParserError::Bound {
+            constraint: Constraint::Max,
+            bound: SpanBound::Duration(duration("PT0S")),
+        }
+    );
     // The text as given is written, as it is read.
     three.write_str(&mut text, "P1D").unwrap();
     assert_eq!(text, "P1D");
