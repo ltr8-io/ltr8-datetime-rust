@@ -5,21 +5,18 @@
 use core::cmp::Ordering;
 
 use ltr8_datetime::{
-    DateTimeParserError, DateTimeReason, OffsetDateTime, OffsetDateTimeFormat, OffsetTime,
-    OffsetTimeFormat, RangeError, ZReading,
+    DateTimeFormat, DateTimeParserError, DateTimeReason, OffsetDateTime, OffsetTime, RangeError,
+    TimeFormat, ZReading,
 };
 
 const BOTH: [ZReading; 2] = [ZReading::Rfc9557, ZReading::Rfc3339];
 
-fn time_format(z_reading: ZReading) -> OffsetTimeFormat {
-    OffsetTimeFormat::builder()
-        .z_reading(z_reading)
-        .build()
-        .unwrap()
+fn time_format(z_reading: ZReading) -> TimeFormat {
+    TimeFormat::builder().z_reading(z_reading).build().unwrap()
 }
 
-fn date_time_format(z_reading: ZReading) -> OffsetDateTimeFormat {
-    OffsetDateTimeFormat::builder()
+fn date_time_format(z_reading: ZReading) -> DateTimeFormat {
+    DateTimeFormat::builder()
         .z_reading(z_reading)
         .build()
         .unwrap()
@@ -92,45 +89,45 @@ fn a_z_is_read_as_the_reading_says() {
 #[test]
 fn the_default_reading_is_rfc_9557s_and_a_plain_read_is_under_it() {
     assert_eq!(ZReading::default(), ZReading::Rfc9557);
-    assert_eq!(OffsetTimeFormat::STANDARD, time_format(ZReading::Rfc9557));
+    assert_eq!(TimeFormat::STANDARD, time_format(ZReading::Rfc9557));
     assert_eq!(
-        OffsetDateTimeFormat::STANDARD,
+        DateTimeFormat::STANDARD,
         date_time_format(ZReading::Rfc9557)
     );
-    assert_ne!(OffsetTimeFormat::STANDARD, time_format(ZReading::Rfc3339));
+    assert_ne!(TimeFormat::STANDARD, time_format(ZReading::Rfc3339));
     assert_ne!(
-        OffsetDateTimeFormat::STANDARD,
+        DateTimeFormat::STANDARD,
         date_time_format(ZReading::Rfc3339)
     );
-    let z = OffsetTimeFormat::STANDARD.read("10:00:00Z").unwrap();
+    let z = TimeFormat::STANDARD.read("10:00:00Z").unwrap();
     assert!(z.unknown_offset());
     assert_eq!(z, "10:00:00Z".parse().unwrap());
     assert!(
-        !OffsetTimeFormat::STANDARD
+        !TimeFormat::STANDARD
             .read("10:00:00+00:00")
             .unwrap()
             .unknown_offset()
     );
     assert!(
-        OffsetDateTimeFormat::STANDARD
+        DateTimeFormat::STANDARD
             .read("2026-12-15T10:00:00z")
             .unwrap()
             .time()
             .unknown_offset()
     );
     // A setter called twice keeps the second.
-    let twice = OffsetTimeFormat::builder()
+    let twice = TimeFormat::builder()
         .z_reading(ZReading::Rfc3339)
         .z_reading(ZReading::Rfc9557)
         .build();
-    assert_eq!(twice, Ok(OffsetTimeFormat::STANDARD));
+    assert_eq!(twice, Ok(TimeFormat::STANDARD));
 }
 
 #[test]
 fn z_and_plus_zero_are_two_values_under_the_default() {
-    let z = OffsetTimeFormat::STANDARD.read("10:00:00Z").unwrap();
-    let plus = OffsetTimeFormat::STANDARD.read("10:00:00+00:00").unwrap();
-    let minus = OffsetTimeFormat::STANDARD.read("10:00:00-00:00").unwrap();
+    let z = TimeFormat::STANDARD.read("10:00:00Z").unwrap();
+    let plus = TimeFormat::STANDARD.read("10:00:00+00:00").unwrap();
+    let minus = TimeFormat::STANDARD.read("10:00:00-00:00").unwrap();
     assert_ne!(z, plus);
     assert_eq!(z, minus);
     assert_eq!(z.cmp_utc(&plus), Ordering::Equal);
@@ -150,12 +147,12 @@ fn the_plain_writer_writes_under_rfc_9557() {
         ("-00:01", "-00:01"),
     ];
     for (read, written) in table {
-        let time = OffsetTimeFormat::STANDARD
+        let time = TimeFormat::STANDARD
             .read(&format!("10:00:00.5{read}"))
             .unwrap();
         assert_eq!(time.to_string(), format!("10:00:00.5{written}"));
         assert_eq!(format!("{time}"), time.to_string());
-        let moment = OffsetDateTimeFormat::STANDARD
+        let moment = DateTimeFormat::STANDARD
             .read(&format!("2026-12-15T10:00:00{read}"))
             .unwrap();
         assert_eq!(moment.to_string(), format!("2026-12-15T10:00:00{written}"));
@@ -180,7 +177,7 @@ fn a_writer_writes_under_either_reading() {
     );
     assert_eq!(known.text(ZReading::Rfc9557).to_string(), "10:00:00+00:00");
     assert_eq!(known.text(ZReading::Rfc3339).to_string(), "10:00:00Z");
-    let date = OffsetDateTimeFormat::STANDARD
+    let date = DateTimeFormat::STANDARD
         .read("2026-12-15T00:00:00Z")
         .unwrap()
         .date();
@@ -219,7 +216,7 @@ fn a_displayed_value_pads_as_a_string_does() {
     assert_eq!(format!("{time:>20}"), format!("{text:>20}"));
     assert_eq!(format!("{time:.4}"), text[..4]);
     let moment = OffsetDateTime::new(
-        OffsetDateTimeFormat::STANDARD
+        DateTimeFormat::STANDARD
             .read("2026-12-15T00:00:00Z")
             .unwrap()
             .date(),
@@ -273,14 +270,8 @@ fn a_value_made_from_fields_holds_the_callers_choice_of_the_zero() {
     assert!(!known.unknown_offset());
     assert!(unknown.unknown_offset());
     assert_ne!(known, unknown);
-    assert_eq!(
-        known,
-        OffsetTimeFormat::STANDARD.read("10:00:00+00:00").unwrap()
-    );
-    assert_eq!(
-        unknown,
-        OffsetTimeFormat::STANDARD.read("10:00:00Z").unwrap()
-    );
+    assert_eq!(known, TimeFormat::STANDARD.read("10:00:00+00:00").unwrap());
+    assert_eq!(unknown, TimeFormat::STANDARD.read("10:00:00Z").unwrap());
     // An offset other than 0 is known, and cannot be the unknown offset.
     assert_eq!(
         OffsetTime::new(10, 0, 0, 0, 60, true),
@@ -324,9 +315,9 @@ fn no_reading_changes_a_refusal_or_a_bound() {
         })
     ));
     // The bounds are of the instant and the time of day, whichever the offset is.
-    let bound = OffsetTimeFormat::STANDARD.read("10:00:00+00:00").unwrap();
+    let bound = TimeFormat::STANDARD.read("10:00:00+00:00").unwrap();
     for reading in BOTH {
-        let format = OffsetTimeFormat::builder()
+        let format = TimeFormat::builder()
             .z_reading(reading)
             .min(bound)
             .max(bound)
@@ -345,7 +336,7 @@ fn no_reading_changes_a_refusal_or_a_bound() {
     // A set of options that make no format makes none under either reading.
     for reading in BOTH {
         assert_eq!(
-            OffsetTimeFormat::builder()
+            TimeFormat::builder()
                 .z_reading(reading)
                 .fraction_digits(10)
                 .build()
@@ -358,7 +349,7 @@ fn no_reading_changes_a_refusal_or_a_bound() {
 
 #[test]
 fn a_format_with_a_reading_is_a_static() {
-    static FIRST: OffsetDateTimeFormat = match OffsetDateTimeFormat::builder()
+    static FIRST: DateTimeFormat = match DateTimeFormat::builder()
         .z_reading(ZReading::Rfc3339)
         .build()
     {

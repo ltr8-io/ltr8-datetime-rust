@@ -9,7 +9,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ltr8_datetime::{
-    DateFormat, Duration, DurationFormat, OffsetDateTimeFormat, OffsetTimeFormat, PeriodFormat,
+    DateFormat, DateTimeFormat, Duration, DurationFormat, PeriodFormat, TimeFormat,
 };
 
 struct Counting;
@@ -66,23 +66,20 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         .min(min)
         .build()
         .unwrap();
-    let times = OffsetTimeFormat::builder()
-        .fraction_digits(3)
-        .build()
-        .unwrap();
+    let times = TimeFormat::builder().fraction_digits(3).build().unwrap();
     let (_, allocations) = count(|| {
         for text in texts {
             let _ = DateFormat::STANDARD.read(text);
-            let _ = OffsetTimeFormat::STANDARD.read(text);
-            let _ = OffsetDateTimeFormat::STANDARD.read(text);
+            let _ = TimeFormat::STANDARD.read(text);
+            let _ = DateTimeFormat::STANDARD.read(text);
             let _ = DurationFormat::STANDARD.read(text);
             let _ = PeriodFormat::STANDARD.read(text);
             let _ = DateFormat::STANDARD.is_valid(text);
             let _ = DateFormat::STANDARD.try_read(text);
             let _ = DateFormat::STANDARD.read_str(text);
             let _ = DateFormat::STANDARD.read_value(text, |year, _, _| year);
-            let _ = OffsetDateTimeFormat::STANDARD.try_read_str(text);
-            let _ = OffsetDateTimeFormat::STANDARD
+            let _ = DateTimeFormat::STANDARD.try_read_str(text);
+            let _ = DateTimeFormat::STANDARD
                 .try_read_value(text, |_, _, _, _, _, _, _, _, unknown| unknown);
             let _ = DurationFormat::STANDARD.read_i64(text);
             let _ = DurationFormat::STANDARD.try_read_value(text, |count| count);
@@ -98,7 +95,7 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
     assert_eq!(allocations, 0);
     // A write that is refused, and every check of a write, allocate nothing, and a write into a
     // sink that has room allocates nothing either.
-    let moment = OffsetDateTimeFormat::STANDARD
+    let moment = DateTimeFormat::STANDARD
         .read("2026-01-01T10:00:00.123456789+10:30")
         .unwrap();
     let day = DurationFormat::STANDARD.read("P1D").unwrap();
@@ -119,12 +116,8 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         let _ = format.is_writable_parts(5);
         let _ = DurationFormat::STANDARD.is_writable_str("P1D");
         assert!(text.is_empty() && octets.is_empty());
-        OffsetDateTimeFormat::STANDARD
-            .write(&mut text, moment)
-            .unwrap();
-        OffsetDateTimeFormat::STANDARD
-            .write(&mut octets, moment)
-            .unwrap();
+        DateTimeFormat::STANDARD.write(&mut text, moment).unwrap();
+        DateTimeFormat::STANDARD.write(&mut octets, moment).unwrap();
         DurationFormat::STANDARD.write(&mut text, day).unwrap();
         PeriodFormat::STANDARD
             .write_parts(&mut octets, -14)
@@ -138,15 +131,11 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
     assert_eq!(octets, b"2026-01-01T10:00:00.123456789+10:30-P1Y2M");
     // A write into a sink with no room allocates what it grows by: once.
     let mut empty = String::new();
-    let (_, allocations) = count(|| {
-        OffsetDateTimeFormat::STANDARD
-            .write(&mut empty, moment)
-            .unwrap()
-    });
+    let (_, allocations) = count(|| DateTimeFormat::STANDARD.write(&mut empty, moment).unwrap());
     assert_eq!(allocations, 1);
     assert_eq!(empty.capacity(), empty.len());
     // A value is written to a formatter that holds no allocation, for its own part.
-    let value = OffsetDateTimeFormat::STANDARD
+    let value = DateTimeFormat::STANDARD
         .read("2026-01-01T10:00:00.5Z")
         .unwrap();
     let (_, allocations) = count(|| {

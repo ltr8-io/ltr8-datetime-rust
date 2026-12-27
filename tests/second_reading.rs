@@ -8,9 +8,9 @@
 mod random;
 
 use ltr8_datetime::{
-    Date, DateFormat, DateTimeParserError, DateTimeReason, Duration, DurationFormat,
-    OffsetDateTime, OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat, Period, PeriodFormat,
-    SpanParserError, SpanReason,
+    Date, DateFormat, DateTimeFormat, DateTimeParserError, DateTimeReason, Duration,
+    DurationFormat, OffsetDateTime, OffsetTime, Period, PeriodFormat, SpanParserError, SpanReason,
+    TimeFormat,
 };
 use random::Random;
 
@@ -802,7 +802,7 @@ fn library_date(text: &[u8]) -> Reading {
 }
 
 fn library_time(text: &[u8]) -> Reading {
-    match OffsetTimeFormat::STANDARD.read(text) {
+    match TimeFormat::STANDARD.read(text) {
         Ok(time) => Reading::Accepted(time_line_of(&time), time.to_string()),
         Err(DateTimeParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(reason_of(reason), index)
@@ -815,7 +815,7 @@ fn library_time(text: &[u8]) -> Reading {
 }
 
 fn library_date_time(text: &[u8]) -> Reading {
-    match OffsetDateTimeFormat::STANDARD.read(text) {
+    match DateTimeFormat::STANDARD.read(text) {
         Ok(value) => {
             let date = value.date();
             Reading::Accepted(
@@ -1177,11 +1177,7 @@ fn every_day_about_the_ends_and_the_leap_centuries_is_read_as_the_calendar_has_i
                 }
                 // The same day with a time of day, in a date-time.
                 let both = format!("{text}T00:00:00Z");
-                assert_eq!(
-                    OffsetDateTimeFormat::STANDARD.is_valid(&both),
-                    exists,
-                    "{both}"
-                );
+                assert_eq!(DateTimeFormat::STANDARD.is_valid(&both), exists, "{both}");
             }
         }
         assert_eq!(real, days);

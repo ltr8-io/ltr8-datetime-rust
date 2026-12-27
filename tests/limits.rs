@@ -3,8 +3,8 @@
 //! a time and a date-time have none. The suite holds these texts too.
 
 use ltr8_datetime::{
-    Constraint, DateFormat, Duration, DurationFormat, OffsetDateTimeFormat, OffsetTimeFormat,
-    Period, PeriodFormat, SpanParserError, SpanReason,
+    Constraint, DateFormat, DateTimeFormat, Duration, DurationFormat, Period, PeriodFormat,
+    SpanParserError, SpanReason, TimeFormat,
 };
 
 fn syntax(error: &SpanParserError) -> (SpanReason, usize) {
@@ -470,17 +470,17 @@ fn a_text_of_any_size_is_refused_for_its_size_alone() {
 fn a_date_a_time_and_a_date_time_are_judged_by_their_form() {
     let long = format!("2026-01-01{}", "0".repeat(10_000));
     assert!(DateFormat::STANDARD.read(&long).is_err());
-    assert!(OffsetDateTimeFormat::STANDARD.read(&long).is_err());
-    assert!(OffsetTimeFormat::STANDARD.read(&long).is_err());
+    assert!(DateTimeFormat::STANDARD.read(&long).is_err());
+    assert!(TimeFormat::STANDARD.read(&long).is_err());
     let text = [
         b"2026-01-01T10:00:00.".to_vec(),
         vec![b'0'; 100_000],
         b"Z".to_vec(),
     ]
     .concat();
-    assert!(OffsetDateTimeFormat::STANDARD.read(&text).is_err());
+    assert!(DateTimeFormat::STANDARD.read(&text).is_err());
     let time = [b"10:00:00.".to_vec(), vec![b'0'; 100_000], b"Z".to_vec()].concat();
-    match OffsetTimeFormat::STANDARD.read(&time) {
+    match TimeFormat::STANDARD.read(&time) {
         Err(ltr8_datetime::DateTimeParserError::Limit {
             limit,
             bound,

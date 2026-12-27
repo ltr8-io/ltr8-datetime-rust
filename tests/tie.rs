@@ -6,9 +6,8 @@
 //! alone.
 
 use ltr8_datetime::{
-    BuildError, Date, DateFormat, DateTimeParserError, Duration, DurationFormat, OffsetDateTime,
-    OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat, Period, PeriodFormat, SpanParserError,
-    ZReading,
+    BuildError, Date, DateFormat, DateTimeFormat, DateTimeParserError, Duration, DurationFormat,
+    OffsetDateTime, OffsetTime, Period, PeriodFormat, SpanParserError, TimeFormat, ZReading,
 };
 
 /// The facets a schema gives a type of this library, as a serializer holds them.
@@ -99,7 +98,7 @@ impl Bound for Date {
 
 impl Bound for OffsetTime {
     fn bind(facets: Facets) -> Result<Binding<Self>, BuildError> {
-        let mut builder = OffsetTimeFormat::builder().z_reading(reading(facets));
+        let mut builder = TimeFormat::builder().z_reading(reading(facets));
         if let Some(digits) = facets.fraction_digits {
             builder = builder.fraction_digits(digits);
         }
@@ -113,7 +112,7 @@ impl Bound for OffsetTime {
 
 impl Bound for OffsetDateTime {
     fn bind(facets: Facets) -> Result<Binding<Self>, BuildError> {
-        let mut builder = OffsetDateTimeFormat::builder().z_reading(reading(facets));
+        let mut builder = DateTimeFormat::builder().z_reading(reading(facets));
         if let Some(digits) = facets.fraction_digits {
             builder = builder.fraction_digits(digits);
         }
@@ -174,7 +173,7 @@ impl Bound for Period {
 /// A date-time held as its text: the read of the text as given, and its write.
 impl Bound for String {
     fn bind(facets: Facets) -> Result<Binding<Self>, BuildError> {
-        let format = OffsetDateTimeFormat::builder()
+        let format = DateTimeFormat::builder()
             .z_reading(reading(facets))
             .build()?;
         Ok(bind(

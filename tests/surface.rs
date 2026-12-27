@@ -5,11 +5,11 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateFormat, DateFormatBuilder, DateTimeBound,
-    DateTimeParserError, DateTimeReason, Duration, DurationFormat, DurationFormatBuilder, Limit,
-    OffsetDateTime, OffsetDateTimeFormat, OffsetDateTimeFormatBuilder, OffsetTime,
-    OffsetTimeFormat, OffsetTimeFormatBuilder, Period, PeriodFormat, PeriodFormatBuilder,
-    RangeError, SpanBound, SpanParserError, SpanReason, ZReading,
+    BuildError, Constraint, Date, DateFormat, DateFormatBuilder, DateTimeBound, DateTimeFormat,
+    DateTimeFormatBuilder, DateTimeParserError, DateTimeReason, Duration, DurationFormat,
+    DurationFormatBuilder, Limit, OffsetDateTime, OffsetTime, Period, PeriodFormat,
+    PeriodFormatBuilder, RangeError, SpanBound, SpanParserError, SpanReason, TimeFormat,
+    TimeFormatBuilder, ZReading,
 };
 
 fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
@@ -25,13 +25,13 @@ fn each_type_is_plain_data() {
     plain::<Period>();
     plain::<ZReading>();
     plain::<DateFormat>();
-    plain::<OffsetTimeFormat>();
-    plain::<OffsetDateTimeFormat>();
+    plain::<TimeFormat>();
+    plain::<DateTimeFormat>();
     plain::<DurationFormat>();
     plain::<PeriodFormat>();
     plain::<DateFormatBuilder>();
-    plain::<OffsetTimeFormatBuilder>();
-    plain::<OffsetDateTimeFormatBuilder>();
+    plain::<TimeFormatBuilder>();
+    plain::<DateTimeFormatBuilder>();
     plain::<DurationFormatBuilder>();
     plain::<PeriodFormatBuilder>();
     plain::<DateTimeParserError>();
@@ -47,8 +47,8 @@ fn each_type_is_plain_data() {
     unwinds::<Date>();
     unwinds::<ZReading>();
     unwinds::<DateFormat>();
-    unwinds::<OffsetTimeFormat>();
-    unwinds::<OffsetDateTimeFormat>();
+    unwinds::<TimeFormat>();
+    unwinds::<DateTimeFormat>();
     unwinds::<PeriodFormat>();
     unwinds::<OffsetDateTime>();
     unwinds::<DurationFormat>();
@@ -56,11 +56,8 @@ fn each_type_is_plain_data() {
     unwinds::<SpanParserError>();
     // The formats are `Default`, which is the standard one.
     assert_eq!(DateFormat::default(), DateFormat::STANDARD);
-    assert_eq!(OffsetTimeFormat::default(), OffsetTimeFormat::STANDARD);
-    assert_eq!(
-        OffsetDateTimeFormat::default(),
-        OffsetDateTimeFormat::STANDARD
-    );
+    assert_eq!(TimeFormat::default(), TimeFormat::STANDARD);
+    assert_eq!(DateTimeFormat::default(), DateTimeFormat::STANDARD);
     assert_eq!(DurationFormat::default(), DurationFormat::STANDARD);
     assert_eq!(PeriodFormat::default(), PeriodFormat::STANDARD);
     shown::<Date>();

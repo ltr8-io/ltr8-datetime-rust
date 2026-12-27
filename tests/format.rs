@@ -7,9 +7,9 @@
 mod random;
 
 use ltr8_datetime::{
-    Constraint, Date, DateFormat, DateTimeBound, DateTimeParserError, DateTimeReason, Duration,
-    DurationFormat, OffsetDateTime, OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat, Period,
-    PeriodFormat, RangeError, SpanBound, SpanParserError, SpanReason, ZReading,
+    Constraint, Date, DateFormat, DateTimeBound, DateTimeFormat, DateTimeParserError,
+    DateTimeReason, Duration, DurationFormat, OffsetDateTime, OffsetTime, Period, PeriodFormat,
+    RangeError, SpanBound, SpanParserError, SpanReason, TimeFormat, ZReading,
 };
 use random::Random;
 
@@ -30,10 +30,10 @@ fn date(text: &str) -> Date {
     DateFormat::STANDARD.read(text).unwrap()
 }
 fn time(text: &str) -> OffsetTime {
-    OffsetTimeFormat::STANDARD.read(text).unwrap()
+    TimeFormat::STANDARD.read(text).unwrap()
 }
 fn moment(text: &str) -> OffsetDateTime {
-    OffsetDateTimeFormat::STANDARD.read(text).unwrap()
+    DateTimeFormat::STANDARD.read(text).unwrap()
 }
 fn duration(text: &str) -> Duration {
     DurationFormat::STANDARD.read(text).unwrap()
@@ -102,7 +102,7 @@ fn every_read_of_a_text_its_octets_and_a_slice_agree() {
 #[test]
 fn the_text_as_given_is_the_callers_own() {
     let text = String::from("2026-12-15t09:30:00.50z");
-    let read = OffsetDateTimeFormat::STANDARD.read_str(&text).unwrap();
+    let read = DateTimeFormat::STANDARD.read_str(&text).unwrap();
     assert!(core::ptr::eq(read, text.as_str()));
     let octets = b"-P0001Y".to_vec();
     let read = PeriodFormat::STANDARD.try_read_str(&octets).unwrap();
@@ -124,7 +124,7 @@ fn the_text_as_given_is_the_callers_own() {
 #[test]
 fn a_value_function_is_called_once_and_never_for_a_refused_text() {
     let mut calls = 0;
-    let parts = OffsetDateTimeFormat::STANDARD
+    let parts = DateTimeFormat::STANDARD
         .read_value(
             "2026-12-15T09:30:00.25-00:00",
             |y, mo, d, h, mi, s, n, o, u| {
@@ -135,7 +135,7 @@ fn a_value_function_is_called_once_and_never_for_a_refused_text() {
         .unwrap();
     assert_eq!(calls, 1);
     assert_eq!(parts, (2026, 12, 15, 9, 30, 0, 250_000_000, 0, true));
-    let refusal = OffsetTimeFormat::STANDARD.read_value("10:00:00+24:00", |_, _, _, _, _, _| {
+    let refusal = TimeFormat::STANDARD.read_value("10:00:00+24:00", |_, _, _, _, _, _| {
         calls += 1;
     });
     assert_eq!(calls, 1);
@@ -173,16 +173,14 @@ fn a_write_appends_the_same_text_into_text_and_octets() {
     let mut text = String::from("at ");
     let mut octets = b"at ".to_vec();
     let value = moment("2026-12-15T09:30:00.500+10:00");
-    OffsetDateTimeFormat::STANDARD
-        .write(&mut text, value)
-        .unwrap();
-    OffsetDateTimeFormat::STANDARD
+    DateTimeFormat::STANDARD.write(&mut text, value).unwrap();
+    DateTimeFormat::STANDARD
         .write_parts(&mut octets, 2026, 12, 15, 9, 30, 0, 500_000_000, 600, false)
         .unwrap();
     assert_eq!(text, "at 2026-12-15T09:30:00.5+10:00");
     assert_eq!(octets, text.as_bytes());
     let mut text = String::new();
-    OffsetTimeFormat::STANDARD
+    TimeFormat::STANDARD
         .write_parts(&mut text, 23, 59, 59, 1, -1439, false)
         .unwrap();
     DateFormat::STANDARD
@@ -201,7 +199,7 @@ fn a_write_appends_the_same_text_into_text_and_octets() {
     PeriodFormat::STANDARD
         .write_str(&mut text, "P0012M")
         .unwrap();
-    OffsetTimeFormat::STANDARD
+    TimeFormat::STANDARD
         .write_str(&mut text, "10:00:00.50z")
         .unwrap();
     assert_eq!(text, "P0012M10:00:00.50z");
@@ -215,10 +213,7 @@ fn a_write_appends_the_same_text_into_text_and_octets() {
 fn a_refused_write_appends_nothing() {
     let mut text = String::from("kept");
     let mut octets = b"kept".to_vec();
-    let thirds = OffsetTimeFormat::builder()
-        .fraction_digits(3)
-        .build()
-        .unwrap();
+    let thirds = TimeFormat::builder().fraction_digits(3).build().unwrap();
     let fine = time("10:00:00.0001Z");
     refused!(
         thirds.write(&mut text, fine),
@@ -271,19 +266,19 @@ fn a_refused_write_appends_nothing() {
         ((0, 0, 0, 0, 60, true), RangeError::UnknownOffset),
     ] {
         refused!(
-            OffsetTimeFormat::STANDARD.write_parts(&mut octets, h, m, s, n, o, u),
+            TimeFormat::STANDARD.write_parts(&mut octets, h, m, s, n, o, u),
             DateTimeParserError::Unwritable { reason: reason }
         );
-        assert!(!OffsetTimeFormat::STANDARD.is_writable_parts(h, m, s, n, o, u));
+        assert!(!TimeFormat::STANDARD.is_writable_parts(h, m, s, n, o, u));
         refused!(
-            OffsetDateTimeFormat::STANDARD.write_parts(&mut text, 2026, 1, 1, h, m, s, n, o, u),
+            DateTimeFormat::STANDARD.write_parts(&mut text, 2026, 1, 1, h, m, s, n, o, u),
             DateTimeParserError::Unwritable { reason: reason }
         );
-        assert!(!OffsetDateTimeFormat::STANDARD.is_writable_parts(2026, 1, 1, h, m, s, n, o, u));
+        assert!(!DateTimeFormat::STANDARD.is_writable_parts(2026, 1, 1, h, m, s, n, o, u));
     }
     // The date's parts are judged before the time's.
     refused!(
-        OffsetDateTimeFormat::STANDARD.write_parts(&mut text, 2026, 2, 30, 24, 0, 0, 0, 0, false),
+        DateTimeFormat::STANDARD.write_parts(&mut text, 2026, 2, 30, 24, 0, 0, 0, 0, false),
         DateTimeParserError::Unwritable {
             reason: RangeError::Day,
         }
@@ -441,8 +436,8 @@ fn a_value_read_is_written_and_read_back_as_the_same_value() {
             Date::new(5000, 6, 15).unwrap(),
             OffsetTime::new(12, 0, 0, 0, 0, false).unwrap(),
         );
-        let mut times = OffsetTimeFormat::builder().z_reading(reading);
-        let mut moments = OffsetDateTimeFormat::builder().z_reading(reading);
+        let mut times = TimeFormat::builder().z_reading(reading);
+        let mut moments = DateTimeFormat::builder().z_reading(reading);
         if digits <= 9 {
             times = times.fraction_digits(digits);
             moments = moments.fraction_digits(digits);
@@ -452,26 +447,23 @@ fn a_value_read_is_written_and_read_back_as_the_same_value() {
             times = times.min(bound.time());
         }
         let (times, moments) = (times.build().unwrap(), moments.build().unwrap());
-        let plain_times = OffsetTimeFormat::builder()
-            .z_reading(reading)
-            .build()
-            .unwrap();
-        let plain_moments = OffsetDateTimeFormat::builder()
+        let plain_times = TimeFormat::builder().z_reading(reading).build().unwrap();
+        let plain_moments = DateTimeFormat::builder()
             .z_reading(reading)
             .build()
             .unwrap();
         written += usize::from(rule(
             times,
             t,
-            OffsetTimeFormat::read,
-            OffsetTimeFormat::write,
+            TimeFormat::read,
+            TimeFormat::write,
             plain_times,
         ));
         written += usize::from(rule(
             moments,
             dt,
-            OffsetDateTimeFormat::read,
-            OffsetDateTimeFormat::write,
+            DateTimeFormat::read,
+            DateTimeFormat::write,
             plain_moments,
         ));
         let dates = DateFormat::builder()
@@ -564,13 +556,13 @@ where
 /// option, by a read of a text and a write of its value.
 #[test]
 fn a_write_is_refused_with_the_error_of_the_read() {
-    let thirds = OffsetDateTimeFormat::builder()
+    let thirds = DateTimeFormat::builder()
         .fraction_digits(3)
         .z_reading(ZReading::Rfc3339)
         .exclusive_min(moment("2026-01-01T00:00:00Z"))
         .build()
         .unwrap();
-    let rfc3339 = OffsetDateTimeFormat::builder()
+    let rfc3339 = DateTimeFormat::builder()
         .z_reading(ZReading::Rfc3339)
         .build()
         .unwrap();
@@ -677,7 +669,7 @@ fn a_format_is_built_again_from_its_accessors_and_shared() {
         again = again.multiple_of(step);
     }
     assert_eq!(again.build(), Ok(spans));
-    let times = OffsetTimeFormat::builder()
+    let times = TimeFormat::builder()
         .z_reading(ZReading::Rfc3339)
         .max(time("12:00:00Z"))
         .build()
@@ -685,12 +677,12 @@ fn a_format_is_built_again_from_its_accessors_and_shared() {
     assert_eq!(times.z_reading(), ZReading::Rfc3339);
     assert_eq!(times.max(), Some(time("12:00:00Z")));
     assert_eq!(times.fraction_digits(), None);
-    let rebuilt = OffsetTimeFormat::builder()
+    let rebuilt = TimeFormat::builder()
         .z_reading(times.z_reading())
         .max(times.max().unwrap())
         .build();
     assert_eq!(rebuilt, Ok(times));
-    assert_eq!(OffsetTimeFormat::STANDARD.z_reading(), ZReading::Rfc9557);
+    assert_eq!(TimeFormat::STANDARD.z_reading(), ZReading::Rfc9557);
     assert_eq!(PeriodFormat::STANDARD.max_length(), 64);
     assert_eq!(PeriodFormat::STANDARD.min_length(), 0);
     assert_eq!(PeriodFormat::STANDARD.multiple_of(), None);

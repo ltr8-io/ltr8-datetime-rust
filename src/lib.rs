@@ -7,11 +7,12 @@
 //! - [`Duration`] is an exact length of time, a signed count of nanoseconds, and [`Period`] a
 //!   number of calendar months. [`TryFrom`] converts a `Duration` to and from
 //!   `core::time::Duration`.
-//! - Each is read and written by a format ([`DateFormat`], [`OffsetTimeFormat`],
-//!   [`OffsetDateTimeFormat`], [`DurationFormat`], [`PeriodFormat`]), whose options bound the text
-//!   and what is admitted, and which writes into a [`Sink`]: a `String` or a `Vec<u8>`. A write
-//!   is held to the options of its format, as a read is. `FromStr` is the read of a format's
-//!   `STANDARD`, and `Display` the one spelling of a value, held to no option.
+//! - Each is read and written by a format ([`DateFormat`], [`TimeFormat`], [`DateTimeFormat`],
+//!   [`DurationFormat`], [`PeriodFormat`]), whose options bound the text and what is admitted,
+//!   and which writes into a [`Sink`]: a `String` or a `Vec<u8>`. A format is named after the
+//!   hub's name for what it reads, the same in every language, so a `TimeFormat` reads an
+//!   `OffsetTime`. A write is held to the options of its format, as a read is. `FromStr` is the
+//!   read of a format's `STANDARD`, and `Display` the one spelling of a value, held to no option.
 //! - [`DateTimeParserError`] and [`SpanParserError`] say why a text or a value is refused, and
 //!   where: by a reason and an index, by the bound or the length that an option sets, by the
 //!   [`Limit`] that a text passes, or, of a write of parts, by the part that makes no value.
@@ -24,9 +25,9 @@
 //! allocator.
 //!
 //! ```
-//! use ltr8_datetime::{DurationFormat, OffsetDateTimeFormat};
+//! use ltr8_datetime::{DateTimeFormat, DurationFormat};
 //!
-//! let moment = OffsetDateTimeFormat::STANDARD.read("2026-12-15T09:30:00.25+10:00")?;
+//! let moment = DateTimeFormat::STANDARD.read("2026-12-15T09:30:00.25+10:00")?;
 //! assert_eq!(moment.time().nanosecond(), 250_000_000);
 //! assert_eq!(moment.to_string(), "2026-12-15T09:30:00.25+10:00");
 //!
@@ -57,9 +58,8 @@ pub use error::{
     SpanBound, SpanParserError, SpanReason,
 };
 pub use format::{
-    DateFormat, DateFormatBuilder, DurationFormat, DurationFormatBuilder, OffsetDateTimeFormat,
-    OffsetDateTimeFormatBuilder, OffsetTimeFormat, OffsetTimeFormatBuilder, PeriodFormat,
-    PeriodFormatBuilder,
+    DateFormat, DateFormatBuilder, DateTimeFormat, DateTimeFormatBuilder, DurationFormat,
+    DurationFormatBuilder, PeriodFormat, PeriodFormatBuilder, TimeFormat, TimeFormatBuilder,
 };
 pub use sink::Sink;
 pub use value::{Date, Duration, OffsetDateTime, OffsetTime, Period, ZReading};

@@ -1,13 +1,13 @@
 //! The messages of the refusals, whole, and what they hold of the text, which is nothing.
 
 use ltr8_datetime::{
-    Date, DateFormat, DateTimeParserError, DateTimeReason, Duration, DurationFormat, Limit,
-    OffsetDateTimeFormat, OffsetTimeFormat, Period, PeriodFormat, RangeError, SpanParserError,
-    SpanReason,
+    Date, DateFormat, DateTimeFormat, DateTimeParserError, DateTimeReason, Duration,
+    DurationFormat, Limit, Period, PeriodFormat, RangeError, SpanParserError, SpanReason,
+    TimeFormat,
 };
 
 fn read_date_time(text: &str) -> DateTimeParserError {
-    OffsetDateTimeFormat::STANDARD.read(text).unwrap_err()
+    DateTimeFormat::STANDARD.read(text).unwrap_err()
 }
 
 fn read_span(text: &str) -> SpanParserError {
@@ -104,7 +104,7 @@ fn a_refusal_of_a_date_or_time_says_what_and_where() {
         "a character after the form is complete, at byte 10"
     );
     assert_eq!(
-        OffsetTimeFormat::STANDARD
+        TimeFormat::STANDARD
             .read("10:00:00x")
             .unwrap_err()
             .to_string(),
@@ -208,7 +208,7 @@ fn a_refusal_of_a_span_says_what_and_where() {
         fraction.to_string(),
         "a fraction of more than nine digits, at byte 13"
     );
-    let fraction = OffsetDateTimeFormat::STANDARD
+    let fraction = DateTimeFormat::STANDARD
         .read("2026-01-01T10:00:00.0123456789Z")
         .unwrap_err();
     assert!(matches!(
@@ -343,10 +343,7 @@ fn a_refusal_of_an_option_names_it_and_holds_no_value() {
         "Bound { constraint: Min, bound: Date(Date { year: 2026, month: 1, day: 1 }) }"
     );
     assert!(!format!("{error:?}{error}").contains("2025"));
-    let time = OffsetTimeFormat::builder()
-        .fraction_digits(3)
-        .build()
-        .unwrap();
+    let time = TimeFormat::builder().fraction_digits(3).build().unwrap();
     let error = time.read("10:00:00.0001Z").unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -360,9 +357,9 @@ fn a_refusal_of_an_option_names_it_and_holds_no_value() {
         "parts that make no value, and have no text: a day that the month does not have"
     );
     assert_eq!(format!("{error:?}"), "Unwritable { reason: Day }");
-    let error = OffsetDateTimeFormat::builder()
+    let error = DateTimeFormat::builder()
         .max(
-            OffsetDateTimeFormat::STANDARD
+            DateTimeFormat::STANDARD
                 .read("2026-01-01T00:00:00Z")
                 .unwrap(),
         )
@@ -386,7 +383,7 @@ fn a_refusal_holds_nothing_of_a_text_whatever_it_is() {
         format!("{secret}2026-01-01"),
         format!("2026-01-01T10:00:00.{secret}Z"),
     ] {
-        let error = OffsetDateTimeFormat::STANDARD.read(&text).unwrap_err();
+        let error = DateTimeFormat::STANDARD.read(&text).unwrap_err();
         let shown = format!("{error} {error:?}");
         assert!(
             !shown.contains("S3CR3T") && !shown.contains('\u{e9}'),
@@ -446,11 +443,11 @@ fn a_refusal_for_a_length_or_a_character_holds_no_character_and_names_none() {
         ));
         shown.push(format!(
             "{0} {0:?}",
-            OffsetTimeFormat::STANDARD.read(text).unwrap_err()
+            TimeFormat::STANDARD.read(text).unwrap_err()
         ));
         shown.push(format!(
             "{0} {0:?}",
-            OffsetDateTimeFormat::STANDARD.read(text).unwrap_err()
+            DateTimeFormat::STANDARD.read(text).unwrap_err()
         ));
     }
     shown.push(format!(

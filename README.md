@@ -32,12 +32,12 @@ ltr8-datetime = "1.0"
 ```rust
 use ltr8_datetime::{
     Constraint, Date, DateFormat, DateTimeParserError, DateTimeReason, DurationFormat,
-    OffsetDateTimeFormat, PeriodFormat, SpanParserError, ZReading,
+    DateTimeFormat, PeriodFormat, SpanParserError, ZReading,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A date-time is read to its fields. The offset is kept as written, in minutes.
-    let format = OffsetDateTimeFormat::STANDARD;
+    let format = DateTimeFormat::STANDARD;
     let moment = format.read("2026-12-15T09:30:00.25+10:00")?;
     assert_eq!(moment.date(), Date::new(2026, 12, 15)?);
     assert_eq!(moment.time().nanosecond(), 250_000_000);
@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_ne!(unknown, format.read("2026-12-15T09:30:00+00:00")?);
     // RFC 3339 as first written reads `Z` as a known 0, and a format can be told to. Its write is
     // under the same reading, and gives back what the text said.
-    let first = OffsetDateTimeFormat::builder().z_reading(ZReading::Rfc3339).build()?;
+    let first = DateTimeFormat::builder().z_reading(ZReading::Rfc3339).build()?;
     let known = first.read("2026-12-15T09:30:00Z")?;
     assert!(!known.time().unknown_offset());
     let mut text = String::new();
@@ -139,7 +139,7 @@ The library's error is the refusal. A caller that wants an error of its own, hol
 it at the call with `map_err`, or with `?` and a `From` of its own:
 
 ```rust
-use ltr8_datetime::{DateTimeParserError, OffsetDateTime, OffsetDateTimeFormat};
+use ltr8_datetime::{DateTimeParserError, OffsetDateTime, DateTimeFormat};
 
 #[derive(Debug)]
 struct FieldError {
@@ -149,7 +149,7 @@ struct FieldError {
 }
 
 fn moment(field: &'static str, text: &str) -> Result<OffsetDateTime, FieldError> {
-    OffsetDateTimeFormat::STANDARD
+    DateTimeFormat::STANDARD
         .read(text)
         .map_err(|error| FieldError { field, text: text.to_owned(), error })
 }
@@ -163,12 +163,14 @@ fn main() {
 
 ## The formats
 
-`DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat` and `PeriodFormat` each
-read one type and write it, under one set of options. A format is a small `Copy` value of its
-options, `STANDARD` is the one of no option and the `Default`, and `builder()` gives a builder whose
-setters and `build()` are `const`, so a `static` holds a format of any options. Each accessor
-answers the option in force, a default included: `max_length()` is 64 where none was given, and two
-formats of the same options in force are equal.
+`DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat` and `PeriodFormat` each read one
+type and write it, under one set of options. A format is named after the hub's name for what it
+reads, the same in every language: `TimeFormat` reads an `OffsetTime`, and `DateTimeFormat` an
+`OffsetDateTime`. A format is a small `Copy` value of its options, `STANDARD` is the one of no
+option and the `Default`, and `builder()` gives a builder whose setters and `build()` are `const`,
+so a `static` holds a format of any options. Each accessor answers the option in force, a default
+included: `max_length()` is 64 where none was given, and two formats of the same options in force
+are equal.
 
 | Call | What it does |
 |---|---|
@@ -193,9 +195,9 @@ an equal value; what it would refuse to read, it refuses to write, with the same
 spells a value one way, and the README states each (What is read); a refused write appends nothing.
 The one exception is a bound on the length of a duration's or a period's text, since a read admits
 many spellings of one value and a write makes one: `P1D` reads under a `max_length` of 3, and its
-write, `PT24H`, is refused as `Length` with the count 5. A time and a date-time are written under the
-format's `z_reading`. `Display` is the one spelling of a value under `Rfc9557`, held to no option,
-and `FromStr` is the read of `STANDARD`.
+write, `PT24H`, is refused as `Length` with the count 5. A time and a date-time are written under
+the format's `z_reading`. `Display` is the one spelling of a value under `Rfc9557`, held to no
+option, and `FromStr` is the read of `STANDARD`.
 
 ## The public surface
 
@@ -208,7 +210,7 @@ and `FromStr` is the read of `STANDARD`.
 | `Duration` | A signed length of time, to the nanosecond, up to 2^63 - 1 either way. `from_nanoseconds(n)`, `nanoseconds()`, `Ord` |
 | `Period` | A signed number of months, a whole `i32`. `from_months(n)`, `months()`, `Ord` |
 | `FromStr`, `Display` | On each of the five: the read of the standard format, and the one text of a value |
-| `DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat`, `PeriodFormat`, each with `STANDARD`, `builder()` and a `...FormatBuilder` | A reader and writer with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a time and a date-time `z_reading`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
+| `DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat`, each with `STANDARD`, `builder()` and a `...FormatBuilder` | A reader and writer with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a time and a date-time `z_reading`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
 | `Sink` | What a write appends to: `String` or `Vec<u8>`, and nothing else |
 | `DateTimeParserError`, `SpanParserError`, `DateTimeReason`, `SpanReason`, `Constraint`, `DateTimeBound`, `SpanBound`, `Limit`, `RangeError`, `BuildError` | Why a text or a value is refused, which option is broken and its bound, which limit is passed, why a value cannot be made, and why options make no format |
 
@@ -231,7 +233,7 @@ The parsers and the values' reads are gone; each is a call on a format.
 |---|---|
 | `Date::parse(text)`, and the same of `OffsetTime`, `OffsetDateTime`, `Duration` and `Period` | `DateFormat::STANDARD.read(text)`, and so on; `FromStr` stays, and is that read |
 | `Date::is_valid(text)`, and the same of the four others | `DateFormat::STANDARD.is_valid(text)`, and so on |
-| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser` and their `...ParserBuilder` | `DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat`, `PeriodFormat` and their `...FormatBuilder` |
+| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser` and their `...ParserBuilder` | `DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat` and their `...FormatBuilder` |
 | `XParser::ANY` | `XFormat::STANDARD` |
 | `parser.parse(text)`, `parser.is_valid(text)` | `format.read(text)`, `format.is_valid(text)` |
 | `parser.violation(&value)` | `format.is_writable(value)`, and the error of `format.write(sink, value)`, which names the option |
@@ -354,13 +356,13 @@ zero, a second of 60, `i64::MIN` nanoseconds, which has no negative.
 ## The limits
 
 A duration or a period of more than 64 code points is refused, read or written, and a caller can
-raise the limit, to 512 at most. A code point is a character of any width, and each maximal subpart of octets that are
-no UTF-8 counts one. The limit is the library's, and no standard's: a
-text of more is a case for a parser of one's own. A date, a time and a date-time have a length of
-their form, and no limit to set. A text of more than four times the limit in octets, or of fewer
-octets than a `min_length`, is judged from its length alone, so one of any size is refused at once
-and a text of 1 GiB that a caller holds is never touched by `try_read` or `is_valid`. A text between
-is read as far as the count needs. `read` counts the whole text only to make its `Length` error.
+raise the limit, to 512 at most. A code point is a character of any width, and each maximal subpart
+of octets that are no UTF-8 counts one. The limit is the library's, and no standard's: a text of
+more is a case for a parser of one's own. A date, a time and a date-time have a length of their
+form, and no limit to set. A text of more than four times the limit in octets, or of fewer octets
+than a `min_length`, is judged from its length alone, so one of any size is refused at once and a
+text of 1 GiB that a caller holds is never touched by `try_read` or `is_valid`. A text between is
+read as far as the count needs. `read` counts the whole text only to make its `Length` error.
 
 | Option | Admits | Where it is not set |
 |---|---|---|

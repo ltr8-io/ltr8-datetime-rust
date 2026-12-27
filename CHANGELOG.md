@@ -21,11 +21,13 @@ Removed:
 
 Added:
 
-- `DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat` and `PeriodFormat`,
-  each `Copy`, `Default` and `const`: `STANDARD`, the format of no option, and `builder()`, a
+- `DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat` and `PeriodFormat`, each
+  `Copy`, `Default` and `const`: `STANDARD`, the format of no option, and `builder()`, a
   `...FormatBuilder` with the options the parser of the type had, whose `build()` answers a
   `BuildError` for options that make no format. An accessor answers each option in force, the
-  defaults included, and two formats are equal where those are.
+  defaults included, and two formats are equal where those are. A format is named after the hub's
+  name for what it reads, the same in every language: `TimeFormat` reads an `OffsetTime`, and
+  `DateTimeFormat` an `OffsetDateTime`, whose names are unchanged.
 - The reads `read`; `read_str`, the text as given and borrowed; `read_value`, the value's parts
   handed to a function; of a duration `read_i64`, its nanoseconds, and of a period `read_i32`, its
   months; `try_read`, `try_read_str`, `try_read_value`, `try_read_i64` and `try_read_i32`, which
@@ -39,8 +41,8 @@ Added:
 - `Bound { constraint, bound }`, of either error: which bound or step, and the format's own, in its
   type, a `DateTimeBound` or a `SpanBound`.
 - `FractionDigits { bound }`, of either error: the format's `fraction_digits`.
-- `Unwritable { reason }`, of either error, which a write of parts that make no value gives, with the
-  `RangeError` of the value's constructor.
+- `Unwritable { reason }`, of either error, which a write of parts that make no value gives, with
+  the `RangeError` of the value's constructor.
 
 Changed:
 

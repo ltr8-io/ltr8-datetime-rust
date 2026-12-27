@@ -3,9 +3,7 @@ use core::fmt;
 use core::str::FromStr;
 
 use crate::error::{DateTimeParserError, RangeError, SpanParserError};
-use crate::format::{
-    DateFormat, DurationFormat, OffsetDateTimeFormat, OffsetTimeFormat, PeriodFormat,
-};
+use crate::format::{DateFormat, DateTimeFormat, DurationFormat, PeriodFormat, TimeFormat};
 use crate::read::month_length;
 use crate::write::Text;
 
@@ -15,8 +13,8 @@ use crate::write::Text;
 /// offset is not, to `-00:00`, and says that `Z` and `+00:00` imply that UTC is the preferred
 /// reference. RFC 9557 section 2.2 revises it: `Z` says that UTC is known and the local offset is
 /// not, and `+00:00` alone says that UTC is the preferred reference. So a `Z` has two meanings, and
-/// the reading is an option of a format, of its reads and its writes. No setting refuses a text, and the
-/// instant, every order and every bound are the same under both.
+/// the reading is an option of a format, of its reads and its writes. No setting refuses a text,
+/// and the instant, every order and every bound are the same under both.
 ///
 /// | Text | `Rfc9557` (the default) | `Rfc3339` |
 /// |---|---|---|
@@ -322,12 +320,12 @@ impl fmt::Display for OffsetTime {
     }
 }
 
-/// The read of [`OffsetTimeFormat::STANDARD`].
+/// The read of [`TimeFormat::STANDARD`].
 impl FromStr for OffsetTime {
     type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        OffsetTimeFormat::STANDARD.read(text)
+        TimeFormat::STANDARD.read(text)
     }
 }
 
@@ -340,10 +338,10 @@ impl FromStr for OffsetTime {
 ///
 /// ```
 /// use core::cmp::Ordering;
-/// use ltr8_datetime::OffsetDateTimeFormat;
+/// use ltr8_datetime::DateTimeFormat;
 ///
-/// let a = OffsetDateTimeFormat::STANDARD.read("2026-01-31T23:30:00-01:00")?;
-/// let b = OffsetDateTimeFormat::STANDARD.read("2026-02-01T00:30:00Z")?;
+/// let a = DateTimeFormat::STANDARD.read("2026-01-31T23:30:00-01:00")?;
+/// let b = DateTimeFormat::STANDARD.read("2026-02-01T00:30:00Z")?;
 /// assert_ne!(a, b);
 /// assert_eq!(a.cmp_instant(&b), Ordering::Equal);
 /// assert_eq!(a.date().to_string(), "2026-01-31");
@@ -425,12 +423,12 @@ impl fmt::Display for OffsetDateTime {
     }
 }
 
-/// The read of [`OffsetDateTimeFormat::STANDARD`].
+/// The read of [`DateTimeFormat::STANDARD`].
 impl FromStr for OffsetDateTime {
     type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        OffsetDateTimeFormat::STANDARD.read(text)
+        DateTimeFormat::STANDARD.read(text)
     }
 }
 

@@ -52,9 +52,10 @@ cargo build --locked --target thumbv7m-none-eabi    # a target with no standard 
 ```
 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. A
-toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
-test of `tests/limits.rs` that refuses a text of 1 GiB makes it of zero bytes, which no quiet
-read touches, and which `read` counts for its error. `tests/second_reading.rs` takes about a minute in a debug build.
+toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The test
+of `tests/limits.rs` that refuses a text of 1 GiB makes it of zero bytes, which no quiet read
+touches, and which `read` counts for its error. `tests/second_reading.rs` takes about a minute in a
+debug build.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.

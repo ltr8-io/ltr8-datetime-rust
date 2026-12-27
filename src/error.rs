@@ -182,9 +182,9 @@ pub enum Limit {
 pub enum DateTimeBound {
     /// A bound of a [`DateFormat`](crate::DateFormat).
     Date(Date),
-    /// A bound of an [`OffsetTimeFormat`](crate::OffsetTimeFormat).
+    /// A bound of a [`TimeFormat`](crate::TimeFormat).
     Time(OffsetTime),
-    /// A bound of an [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat).
+    /// A bound of a [`DateTimeFormat`](crate::DateTimeFormat).
     DateTime(OffsetDateTime),
 }
 
@@ -202,9 +202,9 @@ pub enum SpanBound {
 }
 
 /// A text refused, or a text or a value that a format's options refuse, of a date, a time or a
-/// date-time: what every read and write of a [`DateFormat`](crate::DateFormat), an
-/// [`OffsetTimeFormat`](crate::OffsetTimeFormat) and an
-/// [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat) answers when it refuses.
+/// date-time: what every read and write of a [`DateFormat`](crate::DateFormat), a
+/// [`TimeFormat`](crate::TimeFormat) and a [`DateTimeFormat`](crate::DateTimeFormat) answers when
+/// it refuses.
 ///
 /// It holds nothing of the text or of the value read or written, so it is safe to log: a reason
 /// and an index, a limit and its figure, or which option was broken and the option's own figure or

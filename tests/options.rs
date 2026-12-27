@@ -3,19 +3,18 @@
 //! with its cases.
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateFormat, DateTimeParserError, Duration, DurationFormat,
-    OffsetDateTime, OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat, Period, PeriodFormat,
-    SpanParserError,
+    BuildError, Constraint, Date, DateFormat, DateTimeFormat, DateTimeParserError, Duration,
+    DurationFormat, OffsetDateTime, OffsetTime, Period, PeriodFormat, SpanParserError, TimeFormat,
 };
 
 fn date(text: &str) -> Date {
     DateFormat::STANDARD.read(text).unwrap()
 }
 fn time(text: &str) -> OffsetTime {
-    OffsetTimeFormat::STANDARD.read(text).unwrap()
+    TimeFormat::STANDARD.read(text).unwrap()
 }
 fn date_time(text: &str) -> OffsetDateTime {
-    OffsetDateTimeFormat::STANDARD.read(text).unwrap()
+    DateTimeFormat::STANDARD.read(text).unwrap()
 }
 fn duration(text: &str) -> Duration {
     DurationFormat::STANDARD.read(text).unwrap()
@@ -127,7 +126,7 @@ fn each_bound_is_judged_at_the_bound_and_either_side() {
 /// A time is compared by its time of day at UTC, modulo a day, and not by the fields written.
 #[test]
 fn a_time_is_bound_by_its_time_of_day_at_utc() {
-    let min = OffsetTimeFormat::builder()
+    let min = TimeFormat::builder()
         .min(time("23:00:00Z"))
         .build()
         .unwrap();
@@ -139,13 +138,13 @@ fn a_time_is_bound_by_its_time_of_day_at_utc() {
     assert_eq!(broken(min.read("00:30:00Z")), on(Constraint::Min));
     assert_eq!(broken(min.read("23:00:00.000000001-00:00")), None);
     // An unknown offset is the offset 0, as a bound as well as a text.
-    let unknown = OffsetTimeFormat::builder()
+    let unknown = TimeFormat::builder()
         .min(time("09:00:00-00:00"))
         .build()
         .unwrap();
     assert_eq!(broken(unknown.read("09:00:00Z")), None);
     assert_eq!(broken(unknown.read("08:59:59Z")), on(Constraint::Min));
-    let exclusive = OffsetTimeFormat::builder()
+    let exclusive = TimeFormat::builder()
         .exclusive_min(time("09:00:00-00:00"))
         .build()
         .unwrap();
@@ -159,14 +158,14 @@ fn a_time_is_bound_by_its_time_of_day_at_utc() {
     );
     assert_eq!(broken(exclusive.read("09:00:00.000000001Z")), None);
     // The bounds of a time of day at its first and last nanosecond.
-    let last = OffsetTimeFormat::builder()
+    let last = TimeFormat::builder()
         .exclusive_min(time("23:59:59.999999999Z"))
         .build()
         .unwrap();
     assert!(!last.is_valid("00:00:00Z"));
     assert!(!last.is_valid("23:59:59.999999999Z"));
     assert!(!last.is_valid("00:59:59.999999999+01:00"));
-    let first = OffsetTimeFormat::builder()
+    let first = TimeFormat::builder()
         .max(time("00:00:00Z"))
         .build()
         .unwrap();
@@ -177,7 +176,7 @@ fn a_time_is_bound_by_its_time_of_day_at_utc() {
 /// A date-time is compared by its instant, over more than 64 bits of nanoseconds.
 #[test]
 fn a_date_time_is_bound_by_its_instant() {
-    let format = OffsetDateTimeFormat::builder()
+    let format = DateTimeFormat::builder()
         .min(date_time("2026-01-01T00:00:00Z"))
         .exclusive_max(date_time("2026-01-02T00:00:00+10:00"))
         .build()
@@ -195,7 +194,7 @@ fn a_date_time_is_bound_by_its_instant() {
     );
     assert_eq!(broken(format.read("2026-01-01T00:00:00-00:00")), None);
     // The whole range of years in one format, and the instants that the offsets carry past it.
-    let wide = OffsetDateTimeFormat::builder()
+    let wide = DateTimeFormat::builder()
         .min(date_time("0000-01-01T00:00:00Z"))
         .max(date_time("9999-12-31T23:59:59.999999999Z"))
         .build()
@@ -222,13 +221,13 @@ fn a_date_time_is_bound_by_its_instant() {
     assert!(wide.is_valid("9999-12-31T00:00:00-23:59"));
     assert!(wide.is_valid("1500-06-15T12:00:00Z") && wide.is_valid("2500-06-15T12:00:00Z"));
     // A bound at one end admits all of the other, which a comparison in 64 bits would not.
-    let from = OffsetDateTimeFormat::builder()
+    let from = DateTimeFormat::builder()
         .exclusive_min(date_time("0000-01-01T00:00:00Z"))
         .build()
         .unwrap();
     assert!(from.is_valid("9999-12-31T23:59:59.999999999Z"));
     assert!(!from.is_valid("0000-01-01T00:00:00Z"));
-    let until = OffsetDateTimeFormat::builder()
+    let until = DateTimeFormat::builder()
         .exclusive_max(date_time("9999-12-31T23:59:59.999999999Z"))
         .build()
         .unwrap();
@@ -300,11 +299,11 @@ fn a_duration_is_bound_by_its_signed_length_and_a_period_by_its_signed_months() 
 #[test]
 fn a_fraction_is_a_whole_number_of_the_places_given() {
     for places in 0..=9usize {
-        let time_format = OffsetTimeFormat::builder()
+        let time_format = TimeFormat::builder()
             .fraction_digits(places as u64)
             .build()
             .unwrap();
-        let date_time_format = OffsetDateTimeFormat::builder()
+        let date_time_format = DateTimeFormat::builder()
             .fraction_digits(places as u64)
             .build()
             .unwrap();
@@ -348,10 +347,7 @@ fn a_fraction_is_a_whole_number_of_the_places_given() {
     }
     // A time with no fraction is a whole number of any places, and so is a duration of whole
     // minutes.
-    let none = OffsetTimeFormat::builder()
-        .fraction_digits(0)
-        .build()
-        .unwrap();
+    let none = TimeFormat::builder().fraction_digits(0).build().unwrap();
     assert!(none.is_valid("10:00:00Z") && !none.is_valid("10:00:00.000000001Z"));
     assert!(none.is_valid("10:00:00.000Z"));
     let nanos = DurationFormat::builder()
@@ -501,7 +497,7 @@ fn options_that_admit_nothing_make_a_format() {
     for text in ["P0M", "P1M", "P2M", "P3M", "P6M", "-P3M"] {
         assert!(!none.is_valid(text), "{text}");
     }
-    let last = OffsetTimeFormat::builder()
+    let last = TimeFormat::builder()
         .exclusive_min(time("23:59:59.999999999Z"))
         .build()
         .unwrap();
@@ -576,40 +572,22 @@ fn options_that_are_not_allowed_make_no_format() {
     // A time's bounds are of its time of day, so a later hour at the west of it can be earlier.
     let early = time("10:00:00+10:00");
     let late = time("10:00:00Z");
-    assert!(
-        OffsetTimeFormat::builder()
-            .min(early)
-            .max(late)
-            .build()
-            .is_ok()
-    );
-    assert!(
-        OffsetTimeFormat::builder()
-            .min(late)
-            .max(early)
-            .build()
-            .is_err()
-    );
-    let level = OffsetTimeFormat::builder()
+    assert!(TimeFormat::builder().min(early).max(late).build().is_ok());
+    assert!(TimeFormat::builder().min(late).max(early).build().is_err());
+    let level = TimeFormat::builder()
         .min(time("10:00:00Z"))
         .max(time("11:00:00+01:00"));
     assert!(level.build().is_ok());
-    let level = OffsetTimeFormat::builder()
+    let level = TimeFormat::builder()
         .exclusive_min(time("10:00:00Z"))
         .max(time("11:00:00+01:00"));
     assert_eq!(level.build().unwrap_err().to_string(), upper);
     // A date-time's, of its instant.
     let a = date_time("2026-01-01T00:00:00Z");
     let b = date_time("2025-12-31T23:00:00-01:00");
-    assert!(
-        OffsetDateTimeFormat::builder()
-            .min(a)
-            .max(b)
-            .build()
-            .is_ok()
-    );
+    assert!(DateTimeFormat::builder().min(a).max(b).build().is_ok());
     assert_eq!(
-        OffsetDateTimeFormat::builder()
+        DateTimeFormat::builder()
             .min(a)
             .exclusive_max(b)
             .build()
@@ -617,14 +595,9 @@ fn options_that_are_not_allowed_make_no_format() {
             .to_string(),
         upper
     );
-    assert!(
-        OffsetDateTimeFormat::builder()
-            .fraction_digits(9)
-            .build()
-            .is_ok()
-    );
+    assert!(DateTimeFormat::builder().fraction_digits(9).build().is_ok());
     assert_eq!(
-        OffsetDateTimeFormat::builder()
+        DateTimeFormat::builder()
             .fraction_digits(10)
             .build()
             .unwrap_err()
@@ -632,7 +605,7 @@ fn options_that_are_not_allowed_make_no_format() {
         "fraction_digits is above 9"
     );
     assert_eq!(
-        OffsetTimeFormat::builder()
+        TimeFormat::builder()
             .fraction_digits(255)
             .build()
             .unwrap_err()
@@ -649,7 +622,7 @@ fn options_that_are_not_allowed_make_no_format() {
     );
     for places in 0..=9 {
         assert!(
-            OffsetTimeFormat::builder()
+            TimeFormat::builder()
                 .fraction_digits(places)
                 .build()
                 .is_ok()
@@ -842,23 +815,17 @@ fn an_option_given_twice_keeps_the_second() {
     // another way and is the same value is the same option, and a length given as the default is
     // the default.
     assert_eq!(
-        OffsetTimeFormat::builder().min(time("10:00:00Z")).build(),
-        OffsetTimeFormat::builder()
-            .min(time("10:00:00-00:00"))
-            .build()
+        TimeFormat::builder().min(time("10:00:00Z")).build(),
+        TimeFormat::builder().min(time("10:00:00-00:00")).build()
     );
     // A known 0 is another value than the unknown offset, so another bound.
     assert_ne!(
-        OffsetTimeFormat::builder().min(time("10:00:00Z")).build(),
-        OffsetTimeFormat::builder()
-            .min(time("10:00:00+00:00"))
-            .build()
+        TimeFormat::builder().min(time("10:00:00Z")).build(),
+        TimeFormat::builder().min(time("10:00:00+00:00")).build()
     );
     assert_ne!(
-        OffsetTimeFormat::builder().min(time("10:00:00Z")).build(),
-        OffsetTimeFormat::builder()
-            .min(time("11:00:00+01:00"))
-            .build()
+        TimeFormat::builder().min(time("10:00:00Z")).build(),
+        TimeFormat::builder().min(time("11:00:00+01:00")).build()
     );
     assert_eq!(
         DurationFormat::builder().build(),
@@ -877,11 +844,11 @@ fn an_option_given_twice_keeps_the_second() {
         DurationFormat::STANDARD
     );
     assert_ne!(
-        OffsetTimeFormat::builder()
+        TimeFormat::builder()
             .min(time("10:00:00Z"))
             .build()
             .unwrap(),
-        OffsetTimeFormat::builder()
+        TimeFormat::builder()
             .exclusive_min(time("10:00:00Z"))
             .build()
             .unwrap()
@@ -918,7 +885,7 @@ fn a_format_and_a_builder_can_be_constants() {
         Ok(format) => format,
         Err(_) => panic!("options that admit something"),
     };
-    static TIMES: OffsetTimeFormat = match OffsetTimeFormat::builder()
+    static TIMES: TimeFormat = match TimeFormat::builder()
         .min(NOON)
         .exclusive_max(NOON_AND_A_SECOND)
         .fraction_digits(3)
@@ -927,7 +894,7 @@ fn a_format_and_a_builder_can_be_constants() {
         Ok(format) => format,
         Err(_) => panic!("options that admit something"),
     };
-    static MOMENTS: OffsetDateTimeFormat = match OffsetDateTimeFormat::builder()
+    static MOMENTS: DateTimeFormat = match DateTimeFormat::builder()
         .exclusive_min(MOMENT)
         .fraction_digits(6)
         .build()
