@@ -363,6 +363,55 @@ pub struct OffsetDateTime {
 }
 
 impl OffsetDateTime {
+    /// The date-time of a count of seconds from 1970-01-01T00:00:00Z, leap seconds not counted, at
+    /// the unknown offset, which `Z` writes under RFC 9557: the conversion of a count that an
+    /// [`EpochSecondsFormat`](crate::EpochSecondsFormat) reads. Every count in the years 0000 to
+    /// 9999 has one, and a count of each day has 86,400 seconds.
+    ///
+    /// ```
+    /// use ltr8_datetime::OffsetDateTime;
+    ///
+    /// let date_time = OffsetDateTime::from_epoch_seconds(1_798_761_600)?;
+    /// assert_eq!(date_time.to_string(), "2027-01-01T00:00:00Z");
+    /// assert!(date_time.time().unknown_offset());
+    /// # Ok::<(), ltr8_datetime::RangeError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`RangeError::Year`] where the count is of an instant before 0000-01-01T00:00:00Z or after
+    /// 9999-12-31T23:59:59Z.
+    pub const fn from_epoch_seconds(seconds: i64) -> Result<Self, RangeError> {
+        let day = seconds.div_euclid(86_400);
+        let second = seconds.rem_euclid(86_400);
+        // Counted in eras of 400 years from 0000-03-01, so that the leap day is the last of its
+        // year: the inverse of the count of a date's day.
+        let shifted = day + 719_468;
+        let era = shifted.div_euclid(146_097);
+        let day_of_era = shifted.rem_euclid(146_097);
+        let year_of_era =
+            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let month = (5 * day_of_year + 2) / 153;
+        let day_of_month = day_of_year - (153 * month + 2) / 5 + 1;
+        let month = if month < 10 { month + 3 } else { month - 9 };
+        let year = era * 400 + year_of_era + (month <= 2) as i64;
+        if year < 0 || year > 9999 {
+            return Err(RangeError::Year);
+        }
+        let date = match Date::new(year as u16, month as u8, day_of_month as u8) {
+            Ok(date) => date,
+            Err(error) => return Err(error),
+        };
+        let hour = (second / 3600) as u8;
+        let minute = (second / 60 % 60) as u8;
+        let time = match OffsetTime::new(hour, minute, (second % 60) as u8, 0, 0, true) {
+            Ok(time) => time,
+            Err(error) => return Err(error),
+        };
+        Ok(Self::new(date, time))
+    }
+
     /// Makes a date-time from its two parts. Each was made right, so this cannot fail.
     #[must_use]
     pub const fn new(date: Date, time: OffsetTime) -> Self {

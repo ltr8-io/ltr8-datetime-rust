@@ -14,7 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 
-FORMATS = ["date", "time", "date-time", "duration", "period"]
+FORMATS = ["date", "time", "date-time", "duration", "period", "epoch-seconds"]
 
 FIELDS = {
     "date": ["year", "month", "day"],
@@ -25,6 +25,7 @@ FIELDS = {
     ],
     "duration": ["nanoseconds"],
     "period": ["months"],
+    "epoch-seconds": ["seconds", "text"],
 }  # fmt: skip
 
 ANY_VALUE = {
@@ -35,6 +36,7 @@ ANY_VALUE = {
                   "nanosecond": 0, "offset_minutes": 0, "unknown_offset": False},
     "duration": {"nanoseconds": "1"},
     "period": {"months": 1},
+    "epoch-seconds": {"seconds": 1, "text": "1"},
 }  # fmt: skip
 ANY_TEXT = {
     "date": "2026-01-01",
@@ -42,6 +44,7 @@ ANY_TEXT = {
     "date-time": "2026-01-01T01:02:03Z",
     "duration": "PT0.000000001S",
     "period": "P1M",
+    "epoch-seconds": "1",
 }
 
 DATE_TIME_REASONS = ["DIGIT", "SEPARATOR", "OFFSET", "END", "TRAILING", "MONTH", "DAY"]
@@ -130,6 +133,15 @@ def answers(loaded, tools):
         lambda c: c["format"] == "date-time" and plain(c) and accepted(c)
         and c["accepted"]["offset_minutes"] < 0,
         lambda c: c["accepted"].update(offset_minutes=c["accepted"]["offset_minutes"] - 1),
+    )
+    # A count's date-time, which its conversion is held to.
+    plant(
+        "an epoch-seconds date-time a second later",
+        lambda c: c["format"] == "epoch-seconds" and accepted(c) and "date_time" in c["accepted"]
+        and c["accepted"]["date_time"][-2] in "012345678",
+        lambda c: c["accepted"].update(
+            date_time=c["accepted"]["date_time"][:-2] + chr(ord(c["accepted"]["date_time"][-2]) + 1) + "Z"
+        ),
     )
     # The written text of every format, of a read and of a value.
     for fmt in FORMATS:

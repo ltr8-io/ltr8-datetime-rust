@@ -186,6 +186,8 @@ pub enum DateTimeBound {
     Time(OffsetTime),
     /// A bound of an [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat).
     DateTime(OffsetDateTime),
+    /// A bound of an [`EpochSecondsFormat`](crate::EpochSecondsFormat), a count of seconds.
+    EpochSeconds(i64),
 }
 
 /// The bound or the step of a duration's or a period's format that a value breaks, in its own
@@ -201,10 +203,11 @@ pub enum SpanBound {
     Period(Period),
 }
 
-/// A text refused, or a text or a value that a format's options refuse, of a date, a time or a
-/// date-time: what every read and write of a [`DateFormat`](crate::DateFormat), an
-/// [`OffsetTimeFormat`](crate::OffsetTimeFormat) and an
-/// [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat) answers when it refuses.
+/// A text refused, or a text or a value that a format's options refuse, of a date, a time, a
+/// date-time or a count of seconds: what every read and write of a
+/// [`DateFormat`](crate::DateFormat), an [`OffsetTimeFormat`](crate::OffsetTimeFormat), an
+/// [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat) and an
+/// [`EpochSecondsFormat`](crate::EpochSecondsFormat) answers when it refuses.
 ///
 /// It holds nothing of the text or of the value read or written, so it is safe to log: a reason
 /// and an index, a limit and its figure, or which option was broken and the option's own figure or
@@ -231,6 +234,7 @@ pub enum SpanBound {
 /// fn names(value: DateTimeParserError) {
 ///     match value {
 ///         DateTimeParserError::Syntax { .. } => {}
+///         DateTimeParserError::Length { .. } => {}
 ///         DateTimeParserError::Bound { .. } => {}
 ///         DateTimeParserError::FractionDigits { .. } => {}
 ///         DateTimeParserError::Limit { .. } => {}
@@ -241,16 +245,30 @@ pub enum SpanBound {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DateTimeParserError {
-    /// The text is no date, time or date-time.
+    /// The text is no date, time, date-time or count of seconds.
     ///
     /// A read gives it, and a write of a text (`write_str`), which judges the text as a read does.
-    /// A write of a value or of its parts never gives it.
+    /// A write of a value or of its parts never gives it, but a write of a count of more digits
+    /// than its format's `max_digits`, at the first digit past them in the text it would append.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: DateTimeReason,
         /// Where, in bytes from the start of the text given, which stands before a character.
         index: usize,
+    },
+    /// The text, or the text a write would append, is shorter than the format's `min_length` or
+    /// longer than its `max_length`, counted in code points. Only a count of seconds has a length
+    /// to judge.
+    #[non_exhaustive]
+    Length {
+        /// Which bound: `MinLength` or `MaxLength`.
+        constraint: Constraint,
+        /// The length of the text in code points: of the text read, or of the text a write would
+        /// append. A read that makes no error counts none.
+        count: u64,
+        /// The format's bound, in code points.
+        bound: u64,
     },
     /// The value read, or the value to be written, is outside a bound of the format: `min`,
     /// `exclusive_min`, `max` or `exclusive_max`.
@@ -383,6 +401,7 @@ impl fmt::Display for DateTimeBound {
             Self::Date(date) => date.fmt(f),
             Self::Time(time) => time.fmt(f),
             Self::DateTime(date_time) => date_time.fmt(f),
+            Self::EpochSeconds(seconds) => seconds.fmt(f),
         }
     }
 }
@@ -417,6 +436,11 @@ impl fmt::Display for DateTimeParserError {
                 })?;
                 write!(f, ", at byte {index}")
             }
+            Self::Length {
+                constraint,
+                count,
+                bound,
+            } => length_message(*constraint, *count, *bound, f),
             Self::Bound { constraint, bound } => bound_message(*constraint, bound, f),
             Self::FractionDigits { bound } => fraction_message(*bound, f),
             Self::Limit { limit, index, .. } => limit_message(*limit, *index, f),

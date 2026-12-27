@@ -6,10 +6,11 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use ltr8_datetime::{
     BuildError, Constraint, Date, DateFormat, DateFormatBuilder, DateTimeBound,
-    DateTimeParserError, DateTimeReason, Duration, DurationFormat, DurationFormatBuilder, Limit,
-    OffsetDateTime, OffsetDateTimeFormat, OffsetDateTimeFormatBuilder, OffsetTime,
-    OffsetTimeFormat, OffsetTimeFormatBuilder, Period, PeriodFormat, PeriodFormatBuilder,
-    RangeError, SpanBound, SpanParserError, SpanReason, ZReading,
+    DateTimeParserError, DateTimeReason, Duration, DurationFormat, DurationFormatBuilder,
+    EpochSecondsFormat, EpochSecondsFormatBuilder, Limit, OffsetDateTime, OffsetDateTimeFormat,
+    OffsetDateTimeFormatBuilder, OffsetTime, OffsetTimeFormat, OffsetTimeFormatBuilder, Period,
+    PeriodFormat, PeriodFormatBuilder, RangeError, SpanBound, SpanParserError, SpanReason,
+    ZReading,
 };
 
 fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
@@ -34,6 +35,8 @@ fn each_type_is_plain_data() {
     plain::<OffsetDateTimeFormatBuilder>();
     plain::<DurationFormatBuilder>();
     plain::<PeriodFormatBuilder>();
+    plain::<EpochSecondsFormat>();
+    plain::<EpochSecondsFormatBuilder>();
     plain::<DateTimeParserError>();
     plain::<SpanParserError>();
     plain::<DateTimeReason>();
@@ -52,6 +55,7 @@ fn each_type_is_plain_data() {
     unwinds::<PeriodFormat>();
     unwinds::<OffsetDateTime>();
     unwinds::<DurationFormat>();
+    unwinds::<EpochSecondsFormat>();
     unwinds::<DateTimeParserError>();
     unwinds::<SpanParserError>();
     // The formats are `Default`, which is the standard one.
@@ -63,6 +67,7 @@ fn each_type_is_plain_data() {
     );
     assert_eq!(DurationFormat::default(), DurationFormat::STANDARD);
     assert_eq!(PeriodFormat::default(), PeriodFormat::STANDARD);
+    assert_eq!(EpochSecondsFormat::default(), EpochSecondsFormat::STANDARD);
     shown::<Date>();
     shown::<OffsetTime>();
     shown::<OffsetDateTime>();

@@ -9,7 +9,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ltr8_datetime::{
-    DateFormat, Duration, DurationFormat, OffsetDateTimeFormat, OffsetTimeFormat, PeriodFormat,
+    DateFormat, Duration, DurationFormat, EpochSecondsFormat, OffsetDateTimeFormat,
+    OffsetTimeFormat, PeriodFormat,
 };
 
 struct Counting;
@@ -93,6 +94,20 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
             let _ = format.try_read(text);
             let _ = times.read(text);
             let _ = times.try_read(text);
+            let _ = EpochSecondsFormat::STANDARD.read(text);
+            let _ = EpochSecondsFormat::STANDARD.try_read_str(text);
+            let _ = EpochSecondsFormat::STANDARD.read_value(text, |seconds| seconds);
+            let _ = EpochSecondsFormat::STANDARD.is_valid(text);
+        }
+        for text in [
+            "1798761600",
+            "-0",
+            "007",
+            "253402300800",
+            "1234567890123456789012",
+        ] {
+            let _ = EpochSecondsFormat::STANDARD.read(text);
+            let _ = EpochSecondsFormat::STANDARD.read_str(text);
         }
     });
     assert_eq!(allocations, 0);
@@ -118,7 +133,12 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         let _ = times.is_writable(moment.time());
         let _ = format.is_writable_parts(5);
         let _ = DurationFormat::STANDARD.is_writable_str("P1D");
+        let _ = EpochSecondsFormat::STANDARD.write(&mut text, i64::MAX);
+        let _ = EpochSecondsFormat::STANDARD.is_writable(-1);
         assert!(text.is_empty() && octets.is_empty());
+        EpochSecondsFormat::STANDARD
+            .write(&mut octets, -1_798_761_600)
+            .unwrap();
         OffsetDateTimeFormat::STANDARD
             .write(&mut text, moment)
             .unwrap();
@@ -135,7 +155,10 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
     });
     assert_eq!(allocations, 0);
     assert_eq!(text, "2026-01-01T10:00:00.123456789+10:30PT24H2026-01-01");
-    assert_eq!(octets, b"2026-01-01T10:00:00.123456789+10:30-P1Y2M");
+    assert_eq!(
+        octets,
+        b"-17987616002026-01-01T10:00:00.123456789+10:30-P1Y2M"
+    );
     // A write into a sink with no room allocates what it grows by: once.
     let mut empty = String::new();
     let (_, allocations) = count(|| {

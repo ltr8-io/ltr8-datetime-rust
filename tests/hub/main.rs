@@ -8,8 +8,8 @@ use std::path::Path;
 
 use ltr8_datetime::{
     BuildError, Constraint, Date, DateFormat, DateTimeParserError, DateTimeReason, Duration,
-    DurationFormat, Limit, OffsetDateTime, OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat,
-    Period, PeriodFormat, SpanParserError, SpanReason, ZReading,
+    DurationFormat, EpochSecondsFormat, Limit, OffsetDateTime, OffsetDateTimeFormat, OffsetTime,
+    OffsetTimeFormat, Period, PeriodFormat, RangeError, SpanParserError, SpanReason, ZReading,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -34,7 +34,7 @@ enum Said {
     Constraint(&'static str),
 }
 
-/// A value of any of the five types.
+/// A value of any of the six formats: a count of seconds is an `i64`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Val {
     Date(Date),
@@ -42,6 +42,7 @@ enum Val {
     DateTime(OffsetDateTime),
     Duration(Duration),
     Period(Period),
+    Seconds(i64),
 }
 
 impl From<Date> for Val {
@@ -109,6 +110,18 @@ impl Val {
             Val::Period(period) => {
                 fields.insert("months", int(i64::from(period.months())));
             }
+            Val::Seconds(seconds) => {
+                // The count's text is the one its write writes, through a format that holds
+                // every count back from no write.
+                let mut text = String::new();
+                if let Fmt::EpochSeconds(widest) = Fmt::permissive(self, ZReading::default()) {
+                    widest
+                        .write(&mut text, *seconds)
+                        .expect("a count of the widest bounds");
+                }
+                fields.insert("seconds", int(*seconds));
+                fields.insert("text", Item::Text(text));
+            }
         }
         fields
     }
@@ -122,6 +135,7 @@ impl core::fmt::Display for Val {
             Val::DateTime(value) => value.fmt(f),
             Val::Duration(value) => value.fmt(f),
             Val::Period(value) => value.fmt(f),
+            Val::Seconds(value) => value.fmt(f),
         }
     }
 }
@@ -156,9 +170,11 @@ struct Options {
     exclusive_max: Option<String>,
     multiple_of: Option<String>,
     z_reading: Option<ZReading>,
+    allow_leading_zeros: Option<bool>,
+    max_digits: Option<u64>,
 }
 
-/// A format of any of the five types.
+/// A format of any of the six.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Fmt {
     Date(DateFormat),
@@ -166,6 +182,7 @@ enum Fmt {
     DateTime(OffsetDateTimeFormat),
     Duration(DurationFormat),
     Period(PeriodFormat),
+    EpochSeconds(EpochSecondsFormat),
 }
 
 /// How a case's options come out.
@@ -182,6 +199,10 @@ enum Asking {
     Asked,
     Unspeakable,
 }
+
+/// The cases run that state an option below 0, which no `u64` holds, so that they run as refusals
+/// of the options.
+const UNSPEAKABLE: usize = 10;
 
 /// The families of the suite and the cases of each, as the hub's README states them.
 const FAMILIES: [(&str, usize); 33] = [
@@ -231,15 +252,16 @@ const FORMATS: [(&str, usize); 6] = [
 ];
 
 /// The capabilities the port declares that it lacks, and the cases of each that it skips, where a
-/// case marks more than one the first that [`marks`] gives. `octets` is not among them: the port
-/// reads octets. `epoch_seconds` is the format of a count of seconds, which the port has not, and
-/// its cases are those of that format alone.
+/// case marks more than one the first of these that [`marks`] gives. `octets`, `epoch_seconds` and
+/// `max_digits` are not among them: the port reads octets, and has the format of a count of seconds
+/// and its bound on the digits. `FRACTION` is the write of an instant with a fraction of a second,
+/// which an `i64` of seconds cannot hold.
 const DECLARED: [(&str, usize); 5] = [
+    ("FRACTION", 15),
     ("MAGNITUDE", 4),
     ("MONTHS_RANGE", 2),
     ("YEAR", 8),
-    ("epoch_seconds", 1451),
-    ("lone_surrogates", 20),
+    ("lone_surrogates", 27),
 ];
 
 /// The capabilities that a case marks, by its content.
@@ -288,7 +310,10 @@ fn the_port_answers_every_case() {
             *marked.entry(capability).or_default() += 1;
         }
         // The port declares that it lacks these, and skips what they mark.
-        if let Some(lacked) = capabilities.iter().find(|name| **name != "octets") {
+        if let Some(lacked) = capabilities
+            .iter()
+            .find(|name| DECLARED.iter().any(|(declared, _)| declared == *name))
+        {
             *skipped.entry(lacked).or_default() += 1;
             continue;
         }
@@ -318,7 +343,7 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skips),
-        (33, 6815, 5330, 1485)
+        (33, 6815, 6759, 56)
     );
     // The README's table of capabilities is held to the cases that mark each: the table is what
     // the cases hold, a declaration that marks no case is a failure, and so is a skip that none
@@ -348,7 +373,7 @@ fn the_port_answers_every_case() {
     }
     assert_eq!(marked["octets"], 511, "the cases of octets are counted");
     assert_eq!(
-        unspeakable, 7,
+        unspeakable, UNSPEAKABLE,
         "the cases of an option below 0 are run, as refusals of the options"
     );
 }
@@ -587,6 +612,39 @@ fn a_wrong_answer_fails() {
             json!({ "nanoseconds": "1500000000" }),
             Answer::Written("PT1.5S".into()),
         ),
+        text_case(
+            "epoch-seconds",
+            "007",
+            accepted(
+                json!({ "seconds": 7, "text": "7", "date_time": "1970-01-01T00:00:07Z" }),
+                Some("7"),
+            ),
+            json!({ "allow_leading_zeros": true }),
+        ),
+        text_case("epoch-seconds", "007", reason("DIGIT", 1), none()),
+        text_case(
+            "epoch-seconds",
+            "1234",
+            reason("DIGIT", 3),
+            json!({ "max_digits": 3 }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "-1",
+            constraint("min"),
+            json!({ "min": 0 }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "-1",
+            constraint("min_length"),
+            json!({ "min_length": 3 }),
+        ),
+        value_case(
+            "epoch-seconds",
+            json!({ "seconds": -2, "nanosecond": 0 }),
+            Answer::Written("-2".into()),
+        ),
     ] {
         assert_eq!(
             judge(&right).map(|_| ()),
@@ -711,6 +769,58 @@ fn a_wrong_answer_fails() {
             json!({ "nanoseconds": "1500000000" }),
             Answer::Written("PT1.50S".into()),
         ),
+        text_case(
+            "epoch-seconds",
+            "007",
+            accepted(json!({ "seconds": 7, "text": "007" }), Some("7")),
+            json!({ "allow_leading_zeros": true }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "007",
+            accepted(json!({ "seconds": 7, "text": "7" }), Some("007")),
+            json!({ "allow_leading_zeros": true }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "007",
+            accepted(
+                json!({ "seconds": 7, "text": "7", "date_time": "1970-01-01T00:00:08Z" }),
+                Some("7"),
+            ),
+            json!({ "allow_leading_zeros": true }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "007",
+            accepted(json!({ "seconds": 8, "text": "8" }), Some("8")),
+            json!({ "allow_leading_zeros": true }),
+        ),
+        text_case("epoch-seconds", "007", reason("DIGIT", 2), none()),
+        text_case("epoch-seconds", "007", reason("END", 1), none()),
+        text_case(
+            "epoch-seconds",
+            "1234",
+            constraint("max"),
+            json!({ "max_digits": 3 }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "-1",
+            constraint("exclusive_min"),
+            json!({ "min": 0 }),
+        ),
+        text_case(
+            "epoch-seconds",
+            "-1",
+            constraint("min_length"),
+            json!({ "min_length": 2 }),
+        ),
+        value_case(
+            "epoch-seconds",
+            json!({ "seconds": -2, "nanosecond": 0 }),
+            Answer::Written("-02".into()),
+        ),
         // A refusal of the writer is a capability the port declares it lacks, and no case that is
         // run states one.
         value_case(
@@ -738,7 +848,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
     let format = case.format.as_str();
     if !matches!(
         format,
-        "date" | "time" | "date-time" | "duration" | "period"
+        "date" | "time" | "date-time" | "duration" | "period" | "epoch-seconds"
     ) {
         return Err(format!(
             "is of the format {format}, which this reader does not know"
@@ -760,7 +870,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
         _ => return Err("asks nothing".into()),
     };
     let expected = match &case.answer {
-        Answer::Accepted(value, _) => Said::Accepted(shape(format, value)?),
+        Answer::Accepted(value, _) => Said::Accepted(shape(format, &without_date_time(value))?),
         Answer::Reason(reason, index) => {
             let Some(index) = index else {
                 return Err(format!("states {reason} with no index, which a read has"));
@@ -790,6 +900,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
         ("P", "S"),
         ("\u{e9}", "\u{e9}"),
         ("2026-01-01T", " "),
+        ("5\u{1F600}", "00"),
     ] {
         let mut larger = before.as_bytes().to_vec();
         larger.extend(&text);
@@ -811,7 +922,8 @@ fn judge(case: &Case) -> Result<Asking, String> {
             return Err("the default format is not the standard format".into());
         }
         said.push(("the standard format", standard.ask(&text)?));
-        if let Some(text) = units {
+        // A count of seconds is an `i64`, whose `FromStr` is the host's and not this library's.
+        if let (Some(text), false) = (units, format == "epoch-seconds") {
             said.push(("from_str", from_str(format, text)));
         }
     }
@@ -822,12 +934,15 @@ fn judge(case: &Case) -> Result<Asking, String> {
         }
     }
     match (&case.answer, &expected) {
-        (Answer::Accepted(_, written), Said::Accepted(_)) => {
+        (Answer::Accepted(stated, written), Said::Accepted(_)) => {
             let written = written.as_deref().ok_or("states no written text")?;
             let value = fmt
                 .ask(&text)?
                 .map_err(|error| format!("the read refuses an accepted text: {error:?}"))?;
             accepted_asks(&fmt, &value, written, z_reading_of(&case.options)?)?;
+            if let Val::Seconds(seconds) = value {
+                date_time_asks(seconds, stated)?;
+            }
             if let Some(text) = units {
                 write_str_asks(&fmt, text, true)?;
             }
@@ -844,6 +959,52 @@ fn judge(case: &Case) -> Result<Asking, String> {
     Ok(Asking::Asked)
 }
 
+/// The accepted answer as `shape` judges it: a count's `date_time` is asked by [`date_time_asks`].
+fn without_date_time(value: &Value) -> Value {
+    let mut value = value.clone();
+    if let Value::Object(members) = &mut value {
+        members.remove("date_time");
+    }
+    value
+}
+
+/// The conversion of a count to a date-time of the unknown offset, where the case states one: the
+/// date-time's text, as the date-time's writer writes it with no option, is the case's, and its
+/// instant is the count's. A count past the years 0000 to 9999 converts to none.
+fn date_time_asks(seconds: i64, stated: &Value) -> Result<(), String> {
+    let converted = OffsetDateTime::from_epoch_seconds(seconds);
+    let in_range = (-62_167_219_200..=253_402_300_799).contains(&seconds);
+    match (&converted, in_range) {
+        (Ok(date_time), true) => {
+            if date_time.epoch_nanoseconds() != i128::from(seconds) * 1_000_000_000
+                || !date_time.time().unknown_offset()
+            {
+                return Err(format!("the count {seconds} converts to {date_time:?}"));
+            }
+        }
+        (Err(RangeError::Year), false) => {}
+        _ => return Err(format!("the count {seconds} converts to {converted:?}")),
+    }
+    match stated.get("date_time") {
+        None => Ok(()),
+        Some(Value::String(text)) => {
+            let date_time = converted.map_err(|error| format!("no date-time: {error:?}"))?;
+            let mut written = String::new();
+            OffsetDateTimeFormat::STANDARD
+                .write(&mut written, date_time)
+                .map_err(|error| format!("the date-time is not written: {error:?}"))?;
+            if written == *text {
+                Ok(())
+            } else {
+                Err(format!(
+                    "expected the date-time {text}, converted to {written}"
+                ))
+            }
+        }
+        Some(other) => Err(format!("date_time is {other}, no string")),
+    }
+}
+
 /// The questions that every accepted case asks of its value's write.
 fn accepted_asks(fmt: &Fmt, value: &Val, written: &str, z_reading: ZReading) -> Result<(), String> {
     // The case's own format writes the value as the case states, but where a length judges the
@@ -851,11 +1012,12 @@ fn accepted_asks(fmt: &Fmt, value: &Val, written: &str, z_reading: ZReading) -> 
     match fmt.write(value)? {
         Ok(text) if text == written => {}
         Ok(text) => return Err(format!("expected the text {written}, wrote {text}")),
-        Err(Refusal::Span(SpanParserError::Length { count, .. })) => {
+        Err(
+            Refusal::Span(SpanParserError::Length { count, .. })
+            | Refusal::DateTime(DateTimeParserError::Length { count, .. }),
+        ) => {
             let held = fmt.ask(written.as_bytes())?;
-            if !matches!(held, Err(Refusal::Span(SpanParserError::Length { .. })))
-                || usize::try_from(count) != Ok(written.len())
-            {
+            if !is_length(&held) || usize::try_from(count) != Ok(written.len()) {
                 return Err(format!(
                     "the write is refused for its length, {count}, and the text {written} is not"
                 ));
@@ -890,6 +1052,15 @@ fn accepted_asks(fmt: &Fmt, value: &Val, written: &str, z_reading: ZReading) -> 
     Ok(())
 }
 
+/// Whether a read is refused for its length.
+fn is_length(read: &Read) -> bool {
+    matches!(
+        read,
+        Err(Refusal::Span(SpanParserError::Length { .. })
+            | Refusal::DateTime(DateTimeParserError::Length { .. }))
+    )
+}
+
 /// A write of the text as given: appended as it is where the read reads it, and refused with the
 /// read's error where it does not, with nothing appended.
 fn write_str_asks(fmt: &Fmt, text: &str, accepted: bool) -> Result<(), String> {
@@ -922,6 +1093,24 @@ fn judge_value_written(
     let z_reading = z_reading_of(&case.options)?;
     let value = make_value(format, fields)?;
     let permissive = Fmt::permissive(&value, z_reading);
+    // A count is written by no format past the widest bounds a format may have. The writer of the
+    // integer held to no bound is the host's, `i64`'s `Display`, which writes the same text; the
+    // format of the widest bounds refuses the count for its bound.
+    if let Val::Seconds(seconds) = value {
+        if seconds.to_string() != *written {
+            return Err(format!(
+                "expected the text {written}, Display wrote {seconds}"
+            ));
+        }
+        if !(-999_999_999_999_999..=999_999_999_999_999).contains(&seconds) {
+            return match permissive.write(&value)? {
+                Err(Refusal::DateTime(DateTimeParserError::Bound { .. })) => Ok(Asking::Asked),
+                other => Err(format!(
+                    "a count past the widest bounds is written: {other:?}"
+                )),
+            };
+        }
+    }
     match permissive.write(&value)? {
         Ok(text) if text == *written => {}
         other => return Err(format!("expected the text {written}, wrote {other:?}")),
@@ -939,6 +1128,28 @@ fn judge_value_written(
 
 /// The value that the fields make, as a caller who holds them would make it.
 fn make_value(format: &str, fields: &Map<String, Value>) -> Result<Val, String> {
+    if format == "epoch-seconds" {
+        // A value to be written is whole seconds and a fraction after them. One with a fraction
+        // is the capability `FRACTION`, which the port lacks and skips; a count is its seconds.
+        if let Some(unknown) = fields
+            .keys()
+            .find(|key| !matches!(key.as_str(), "seconds" | "nanosecond"))
+        {
+            return Err(format!(
+                "states the member {unknown}, which the contract does not name"
+            ));
+        }
+        let whole = |name: &str| {
+            fields
+                .get(name)
+                .and_then(Value::as_i64)
+                .ok_or(format!("{name} is no whole number"))
+        };
+        if whole("nanosecond")? != 0 {
+            return Err("a value with a fraction of a second, which an i64 cannot hold".into());
+        }
+        return Ok(Val::Seconds(whole("seconds")?));
+    }
     let shaped = shape(format, &Value::Object(fields.clone()))?;
     let int = |name: &str| match shaped.get(name) {
         Some(Item::Int(number)) => Ok(*number),
@@ -1002,28 +1213,49 @@ fn judge_constraint(
     text: &[u8],
 ) -> Result<(), String> {
     let read = fmt.ask(text)?;
-    if matches!(read, Err(Refusal::Span(SpanParserError::Length { .. }))) {
+    if is_length(&read) {
         return Ok(());
     }
     let keep = |on_the_text: bool| -> Map<String, Value> {
         options
             .iter()
             .filter(|(option, _)| {
-                let of_the_text =
-                    matches!(option.as_str(), "min_length" | "max_length" | "z_reading");
+                let of_the_text = matches!(
+                    option.as_str(),
+                    "min_length"
+                        | "max_length"
+                        | "z_reading"
+                        | "allow_leading_zeros"
+                        | "max_digits"
+                );
                 of_the_text == on_the_text || option.as_str() == "z_reading"
             })
             .map(|(option, value)| (option.clone(), value.clone()))
             .collect()
     };
-    let Made::Format(reader) = make(format, &keep(true))? else {
+    let mut on_the_text = keep(true);
+    if format == "epoch-seconds" {
+        // A count is read again under the widest bounds, since the default range would refuse it
+        // again; one past them is given by no read, and no judgement is asked.
+        on_the_text.insert("min".into(), json!(-999_999_999_999_999_i64));
+        on_the_text.insert("max".into(), json!(999_999_999_999_999_i64));
+    }
+    let Made::Format(reader) = make(format, &on_the_text)? else {
         return Err("the options on the text make no format".into());
     };
-    let value = reader.ask(text)?.map_err(|error| {
-        format!("the text does not read without the value's options: {error:?}")
-    })?;
+    let value = match reader.ask(text)? {
+        Ok(value) => value,
+        Err(Refusal::DateTime(DateTimeParserError::Bound { .. })) if format == "epoch-seconds" => {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(format!(
+                "the text does not read without the value's options: {error:?}"
+            ));
+        }
+    };
     let mut on_the_value = keep(false);
-    if matches!(format, "duration" | "period") {
+    if matches!(format, "duration" | "period" | "epoch-seconds") {
         on_the_value.insert("max_length".into(), json!(512));
     }
     let Made::Format(writer) = make(format, &on_the_value)? else {
@@ -1062,9 +1294,11 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
     let takes = |name: &str| -> bool {
         match name {
             "min" | "exclusive_min" | "max" | "exclusive_max" => true,
-            "min_length" | "max_length" | "multiple_of" => {
-                matches!(format, "duration" | "period")
+            "min_length" | "max_length" => {
+                matches!(format, "duration" | "period" | "epoch-seconds")
             }
+            "multiple_of" => matches!(format, "duration" | "period"),
+            "allow_leading_zeros" | "max_digits" => format == "epoch-seconds",
             "fraction_digits" => matches!(format, "time" | "date-time" | "duration"),
             "z_reading" => matches!(format, "time" | "date-time"),
             _ => false,
@@ -1082,6 +1316,8 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
                 | "exclusive_max"
                 | "multiple_of"
                 | "z_reading"
+                | "allow_leading_zeros"
+                | "max_digits"
         );
         if !known {
             return Err(format!(
@@ -1094,7 +1330,11 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
             ));
         }
         match name.as_str() {
-            "min_length" | "max_length" | "fraction_digits" => {
+            "allow_leading_zeros" => {
+                let flag = value.as_bool().ok_or(format!("{name} is no boolean"))?;
+                made.allow_leading_zeros = Some(flag);
+            }
+            "min_length" | "max_length" | "fraction_digits" | "max_digits" => {
                 let number = value.as_i64().ok_or(format!("{name} is no whole number"))?;
                 // A number below 0, which no `u64` holds, cannot be given: the port is not asked
                 // it, and so refuses it.
@@ -1105,15 +1345,22 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
                 match name.as_str() {
                     "min_length" => made.min_length = Some(number),
                     "max_length" => made.max_length = Some(number),
+                    "max_digits" => made.max_digits = Some(number),
                     _ => made.fraction_digits = Some(number),
                 }
             }
             "z_reading" => made.z_reading = Some(z_reading_of(options)?),
             bound => {
-                let Value::String(text) = value else {
-                    return Err(format!("{name} is no text of the format"));
+                // A count's bound is a whole number, held as its text here; another's is a text
+                // of its format.
+                let text = match (format, value) {
+                    ("epoch-seconds", Value::Number(number)) if number.is_i64() => {
+                        Some(number.to_string())
+                    }
+                    ("epoch-seconds", _) => return Err(format!("{name} is no whole number")),
+                    (_, Value::String(text)) => Some(text.clone()),
+                    _ => return Err(format!("{name} is no text of the format")),
                 };
-                let text = Some(text.clone());
                 match bound {
                     "min" => made.min = text,
                     "exclusive_min" => made.exclusive_min = text,
@@ -1237,6 +1484,38 @@ fn format_of(format: &str, options: &Options) -> Result<Result<Fmt, BuildError>,
             spans!(builder, Val::Duration);
             builder.build().map(Fmt::Duration)
         }
+        "epoch-seconds" => {
+            let count = |text: &String| -> Result<i64, String> {
+                text.parse()
+                    .map_err(|_| format!("the bound {text} is no i64"))
+            };
+            let mut builder = EpochSecondsFormat::builder();
+            if let Some(allow) = options.allow_leading_zeros {
+                builder = builder.allow_leading_zeros(allow);
+            }
+            if let Some(digits) = options.max_digits {
+                builder = builder.max_digits(digits);
+            }
+            if let Some(min) = options.min_length {
+                builder = builder.min_length(min);
+            }
+            if let Some(max) = options.max_length {
+                builder = builder.max_length(max);
+            }
+            if let Some(text) = &options.min {
+                builder = builder.min(count(text)?);
+            }
+            if let Some(text) = &options.exclusive_min {
+                builder = builder.exclusive_min(count(text)?);
+            }
+            if let Some(text) = &options.max {
+                builder = builder.max(count(text)?);
+            }
+            if let Some(text) = &options.exclusive_max {
+                builder = builder.exclusive_max(count(text)?);
+            }
+            builder.build().map(Fmt::EpochSeconds)
+        }
         _ => {
             let mut builder = build!(PeriodFormat::builder(), Val::Period);
             spans!(builder, Val::Period);
@@ -1255,6 +1534,7 @@ impl Fmt {
             "time" => Fmt::Time(OffsetTimeFormat::STANDARD),
             "date-time" => Fmt::DateTime(OffsetDateTimeFormat::STANDARD),
             "duration" => Fmt::Duration(DurationFormat::STANDARD),
+            "epoch-seconds" => Fmt::EpochSeconds(EpochSecondsFormat::STANDARD),
             _ => Fmt::Period(PeriodFormat::STANDARD),
         }
     }
@@ -1265,6 +1545,7 @@ impl Fmt {
             "time" => Fmt::Time(OffsetTimeFormat::default()),
             "date-time" => Fmt::DateTime(OffsetDateTimeFormat::default()),
             "duration" => Fmt::Duration(DurationFormat::default()),
+            "epoch-seconds" => Fmt::EpochSeconds(EpochSecondsFormat::default()),
             _ => Fmt::Period(PeriodFormat::default()),
         }
     }
@@ -1302,6 +1583,14 @@ impl Fmt {
                     .max_length(512)
                     .build()
                     .expect("a format of one option"),
+            ),
+            Val::Seconds(_) => Fmt::EpochSeconds(
+                EpochSecondsFormat::builder()
+                    .max_length(512)
+                    .min(-999_999_999_999_999)
+                    .max(999_999_999_999_999)
+                    .build()
+                    .expect("a format of the widest bounds"),
             ),
         }
     }
@@ -1371,6 +1660,10 @@ impl Fmt {
                     of(months)
                 })
             }
+            Fmt::EpochSeconds(format) => reads!(format, Val::Seconds, |seconds| {
+                count();
+                Val::Seconds(seconds)
+            }),
         };
         let fault = |what: &str| {
             Err(format!(
@@ -1462,6 +1755,11 @@ impl Fmt {
                 checks.push(format.is_writable(period));
                 checks.push(format.is_writable_parts(period.months()));
             }
+            // A count's parts are the count: its one write is of the `i64`.
+            (Fmt::EpochSeconds(format), Val::Seconds(seconds)) => {
+                into_both!(|sink| format.write(sink, seconds));
+                checks.push(format.is_writable(seconds));
+            }
             _ => return Err("a value of another type".into()),
         }
         let (first, text) = &answers[0];
@@ -1517,6 +1815,7 @@ impl Fmt {
             Fmt::DateTime(format) => both!(format),
             Fmt::Duration(format) => both!(format),
             Fmt::Period(format) => both!(format),
+            Fmt::EpochSeconds(format) => both!(format),
         })
     }
 }
@@ -1556,6 +1855,7 @@ fn said_of(answer: Read) -> Said {
             Said::Limit(limit_name(limit), index)
         }
         Err(Refusal::DateTime(DateTimeParserError::Bound { constraint, .. }))
+        | Err(Refusal::DateTime(DateTimeParserError::Length { constraint, .. }))
         | Err(Refusal::Span(SpanParserError::Bound { constraint, .. }))
         | Err(Refusal::Span(SpanParserError::Length { constraint, .. })) => {
             Said::Constraint(constraint_name(constraint))
@@ -1668,10 +1968,11 @@ const SPAN_REASONS: [&str; 7] = [
 ];
 
 fn reason_named(format: &str, name: &str) -> Result<&'static str, String> {
-    let known: &[&'static str] = if matches!(format, "duration" | "period") {
-        &SPAN_REASONS
-    } else {
-        &DATE_TIME_REASONS
+    let known: &[&'static str] = match format {
+        "duration" | "period" => &SPAN_REASONS,
+        // A count has one reason of the form.
+        "epoch-seconds" => &DATE_TIME_REASONS[..1],
+        _ => &DATE_TIME_REASONS,
     };
     known
         .iter()
@@ -1700,7 +2001,8 @@ fn constraint_named(format: &str, name: &str) -> Result<&'static str, String> {
             "has the constraint {name}, which this reader does not know"
         ))?;
     let fits = match found {
-        "min_length" | "max_length" | "multiple_of" => matches!(format, "duration" | "period"),
+        "min_length" | "max_length" => matches!(format, "duration" | "period" | "epoch-seconds"),
+        "multiple_of" => matches!(format, "duration" | "period"),
         "fraction_digits" => matches!(format, "time" | "date-time" | "duration"),
         _ => true,
     };
@@ -1747,6 +2049,7 @@ fn shape(format: &str, value: &Value) -> Result<Fields, String> {
             ("unknown_offset", Kind::Bool),
         ],
         "duration" => &[("nanoseconds", Kind::Text)],
+        "epoch-seconds" => &[("seconds", Kind::Int), ("text", Kind::Text)],
         _ => &[("months", Kind::Int)],
     };
     let Value::Object(members) = value else {
