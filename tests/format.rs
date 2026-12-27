@@ -320,6 +320,77 @@ fn a_refused_write_appends_nothing() {
     assert_eq!(octets, b"kept");
 }
 
+/// A year past 9999 is the writer's reason, judged before every option: a bound, a run of
+/// fraction digits, or all of them (a date's and a date-time's formats take no length), as the hub's `writing-options.writer-reason.3` and `.4` state. The suite cannot ask
+/// those two, since the port declares `YEAR`, for a `Date` holds no year past 9999; the write by
+/// parts can, and is held here.
+#[test]
+fn a_year_past_9999_is_refused_before_the_options_are_judged() {
+    let day = date("2026-01-01");
+    let dates = [
+        DateFormat::builder().max(day).build().unwrap(),
+        DateFormat::builder().exclusive_max(day).build().unwrap(),
+        DateFormat::builder().min(day).build().unwrap(),
+        DateFormat::builder().exclusive_min(day).build().unwrap(),
+        DateFormat::builder()
+            .exclusive_min(day)
+            .max(date("2027-01-01"))
+            .build()
+            .unwrap(),
+    ];
+    for format in dates {
+        let mut text = String::from("kept");
+        refused!(
+            format.write_parts(&mut text, 10_000, 1, 1),
+            DateTimeParserError::Unwritable {
+                reason: RangeError::Year,
+            }
+        );
+        assert_eq!(text, "kept");
+        assert!(!format.is_writable_parts(10_000, 1, 1), "{format:?}");
+    }
+    let instant = moment("2026-01-01T00:00:00Z");
+    let date_times = [
+        DateTimeFormat::builder().max(instant).build().unwrap(),
+        DateTimeFormat::builder()
+            .exclusive_max(instant)
+            .build()
+            .unwrap(),
+        DateTimeFormat::builder().min(instant).build().unwrap(),
+        DateTimeFormat::builder()
+            .exclusive_min(instant)
+            .build()
+            .unwrap(),
+        DateTimeFormat::builder()
+            .fraction_digits(0)
+            .build()
+            .unwrap(),
+        DateTimeFormat::builder()
+            .exclusive_min(instant)
+            .max(moment("2027-01-01T00:00:00Z"))
+            .fraction_digits(0)
+            .build()
+            .unwrap(),
+    ];
+    for format in date_times {
+        // The case's parts, and a nanosecond that a run of no fraction digits refuses.
+        for nanosecond in [0, 1] {
+            let mut octets = b"kept".to_vec();
+            refused!(
+                format.write_parts(&mut octets, 10_000, 1, 1, 0, 0, 0, nanosecond, 0, false),
+                DateTimeParserError::Unwritable {
+                    reason: RangeError::Year,
+                }
+            );
+            assert_eq!(octets, b"kept");
+            assert!(
+                !format.is_writable_parts(10_000, 1, 1, 0, 0, 0, nanosecond, 0, false),
+                "{format:?}"
+            );
+        }
+    }
+}
+
 /// A write is held to the length of the one text it would append, which a read of another
 /// spelling of the value need not be: the write rule's exception.
 #[test]

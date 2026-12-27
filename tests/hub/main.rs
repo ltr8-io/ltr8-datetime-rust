@@ -15,6 +15,39 @@ use ltr8_datetime::{
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
 
+/// A wrong answer that a test of the reader puts in place of the port's, at one of the reader's
+/// checks that is no comparison of the contract's list, so that turning the check off is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plant {
+    None,
+    /// The value read back from the text a value case writes is another.
+    ValueReadBack,
+    /// The value read back from the text an accepted case's value writes is another.
+    AcceptedReadBack,
+    /// `Display` of a case of no option writes another text.
+    Display,
+    /// A count converts to a date-time of another instant.
+    Conversion,
+    /// The write of a text as given appends another text.
+    TextWrite,
+}
+
+thread_local! {
+    static PLANT: Cell<Plant> = const { Cell::new(Plant::None) };
+}
+
+fn planted(at: Plant) -> bool {
+    PLANT.with(|plant| plant.get() == at)
+}
+
+/// The value a plant puts in place of one read back: a count one more. Only a count is planted.
+fn another(value: Val) -> Val {
+    match value {
+        Val::Seconds(seconds) => Val::Seconds(seconds + 1),
+        other => panic!("{other:?} is planted only as a count"),
+    }
+}
+
 /// A value read, or made, as the suite states it: the fields as written.
 #[derive(Debug, PartialEq, Clone)]
 enum Item {
@@ -940,6 +973,78 @@ fn each_comparison_of_a_write_fails_a_wrong_answer_in_place_of_the_ports() {
     );
 }
 
+/// Each of the reader's checks that is no comparison of the contract's list fails a wrong answer
+/// put in place of the port's, and passes the right one: the value read back from a value case's
+/// text and from an accepted case's, `Display` of a case of no option, a count's conversion to a
+/// date-time, and the write of a text as given, the question the contract names.
+#[test]
+fn each_check_of_the_reader_fails_a_wrong_answer_in_place_of_the_ports() {
+    let seven = json!({ "seconds": 7, "text": "7", "date_time": "1970-01-01T00:00:07Z" });
+    let day = json!({ "day": 1, "month": 1, "year": 2026 });
+    for (plant, case) in [
+        (
+            Plant::ValueReadBack,
+            value_case(
+                "epoch-seconds",
+                json!({ "seconds": 7, "nanosecond": 0 }),
+                Answer::Written("7".into()),
+            ),
+        ),
+        (
+            Plant::AcceptedReadBack,
+            text_case(
+                "epoch-seconds",
+                "7",
+                accepted(seven.clone(), Some("7")),
+                json!({}),
+            ),
+        ),
+        (
+            Plant::Display,
+            text_case(
+                "date",
+                "2026-01-01",
+                accepted(day.clone(), Some("2026-01-01")),
+                json!({}),
+            ),
+        ),
+        // A count whose case states no date-time, so that the instant alone is compared.
+        (
+            Plant::Conversion,
+            text_case(
+                "epoch-seconds",
+                "7",
+                accepted(json!({ "seconds": 7, "text": "7" }), Some("7")),
+                json!({}),
+            ),
+        ),
+        (
+            Plant::TextWrite,
+            text_case(
+                "date",
+                "2026-01-01",
+                accepted(day.clone(), Some("2026-01-01")),
+                json!({}),
+            ),
+        ),
+        (
+            Plant::TextWrite,
+            text_case(
+                "epoch-seconds",
+                "7",
+                accepted(seven.clone(), Some("7")),
+                json!({}),
+            ),
+        ),
+    ] {
+        assert!(judge(&case).is_ok(), "{plant:?}: {:?}", judge(&case));
+        PLANT.with(|at| at.set(plant));
+        let answered = judge(&case);
+        PLANT.with(|at| at.set(Plant::None));
+        assert!(answered.is_err(), "{plant:?} is not seen");
+    }
+}
+
 fn accepted(value: Value, written: Option<&str>) -> Answer {
     Answer::Accepted(value, written.map(str::to_owned))
 }
@@ -1595,7 +1700,13 @@ fn judge(case: &Case) -> Result<Asking, String> {
             Said::Accepted(_) => Wanted::Written(given.to_owned()),
             Said::Refused(refused) => Wanted::Refused(refused.clone()),
         };
-        if let Some(difference) = writes_differ(&wanted, &fmt.write_str(given)) {
+        let mut answered = fmt.write_str(given);
+        if planted(Plant::TextWrite) {
+            for (_, _, sink) in &mut answered.answers {
+                sink.push('x');
+            }
+        }
+        if let Some(difference) = writes_differ(&wanted, &answered) {
             return Err(format!("the write of the text as given: {difference}"));
         }
     }
@@ -1615,7 +1726,11 @@ fn without_date_time(value: &Value) -> Value {
 /// date-time's text, as the date-time's writer writes it with no option, is the case's, and its
 /// instant is the count's. A count past the years 0000 to 9999 converts to none.
 fn date_time_asks(seconds: i64, stated: &Value) -> Result<(), String> {
-    let converted = OffsetDateTime::from_epoch_seconds(seconds);
+    let converted = OffsetDateTime::from_epoch_seconds(if planted(Plant::Conversion) {
+        seconds + 1
+    } else {
+        seconds
+    });
     let in_range = (-62_167_219_200..=253_402_300_799).contains(&seconds);
     match (&converted, in_range) {
         (Ok(date_time), true) => {
@@ -1691,6 +1806,11 @@ fn accepted_asks(case: &Case, fmt: &Fmt, value: &Val, written: &str) -> Result<b
         let again = writer
             .ask(written.as_bytes())?
             .map_err(|error| format!("the text written does not read: {error:?}"))?;
+        let again = if planted(Plant::AcceptedReadBack) {
+            another(again)
+        } else {
+            again
+        };
         if again != *value {
             return Err("the text written reads as another value".into());
         }
@@ -1705,7 +1825,10 @@ fn plain_write_asks(case: &Case, value: &Val, written: &str) -> Result<(), Strin
     if !case.options.is_empty() || matches!(value, Val::Seconds(_)) {
         return Ok(());
     }
-    let shown = value.to_string();
+    let mut shown = value.to_string();
+    if planted(Plant::Display) {
+        shown.push('x');
+    }
     if shown == written {
         Ok(())
     } else {
@@ -1802,6 +1925,11 @@ fn judge_value(case: &Case, fmt: &Fmt, fields: &Map<String, Value>) -> Result<As
         let again = fmt
             .ask(written.as_bytes())?
             .map_err(|error| format!("the text written does not read: {error:?}"))?;
+        let again = if planted(Plant::ValueReadBack) {
+            another(again)
+        } else {
+            again
+        };
         if again != value {
             return Err("the text written reads as another value".into());
         }
