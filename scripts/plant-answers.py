@@ -54,6 +54,10 @@ CONSTRAINTS = [
     "min_length", "max_length", "fraction_digits", "min", "exclusive_min", "max", "exclusive_max",
     "multiple_of",
 ]  # fmt: skip
+LENGTHS = ["min_length", "max_length"]
+
+# The writer's reasons, whose capabilities the port declares it lacks.
+WRITER_REASONS = ["YEAR", "MAGNITUDE", "MONTHS_RANGE", "FRACTION"]
 
 
 def load(directory: Path):
@@ -74,11 +78,16 @@ def runs(case) -> bool:
         return False
     if has_array(case):
         return False
-    return not ("value" in case and "refused" in case)
+    if "value" in case and case.get("refused", {}).get("reason") in WRITER_REASONS:
+        return False
+    return not ("value" in case and case["value"].get("nanosecond", 0) != 0)
 
 
 def next_constraint(name: str) -> str:
-    return CONSTRAINTS[(CONSTRAINTS.index(name) + 1) % len(CONSTRAINTS)]
+    """Another constraint of the same kind: a length for a length, whose refusal holds a count, and
+    another option for another, whose refusal holds none."""
+    group = LENGTHS if name in LENGTHS else [c for c in CONSTRAINTS if c not in LENGTHS]
+    return group[(group.index(name) + 1) % len(group)]
 
 
 def answers(loaded, tools):
@@ -245,6 +254,52 @@ def answers(loaded, tools):
             lambda c, name=name: refusal(c) and c["refused"].get("constraint") == name,
             lambda c: c["refused"].update(constraint=next_constraint(c["refused"]["constraint"])),
         )
+    # Version 3's: the count of a refusal for a length, of a read and of a write; a value written
+    # under options, and refused; and a spelling out of bounds.
+    for name in LENGTHS:
+        plant(
+            f"count of {name}",
+            lambda c, name=name: refusal(c) and c["refused"].get("constraint") == name
+            and "input" in c,
+            lambda c: c["refused"].update(count=c["refused"]["count"] + 1),
+        )
+        plant(
+            f"count of {name} of a write",
+            lambda c, name=name: refusal(c) and c["refused"].get("constraint") == name
+            and "value" in c,
+            lambda c: c["refused"].update(count=c["refused"]["count"] - 1),
+        )
+    plant(
+        "a value written under options",
+        lambda c: "value" in c and "written" in c and c.get("options", {}).keys() - {"z_reading"},
+        lambda c: c.update(written=c["written"] + "x"),
+    )
+    plant(
+        "a value written, said to be refused",
+        lambda c: "value" in c and "written" in c and c.get("options", {}).keys() - {"z_reading"},
+        lambda c: (c.pop("written"), c.__setitem__("refused", {"constraint": "min"})),
+    )
+    plant(
+        "a value refused for a bound, said to be written",
+        lambda c: "value" in c and c.get("refused", {}).get("constraint") in ("min", "max"),
+        lambda c: (c.pop("refused"), c.__setitem__("written", "0")),
+    )
+    plant(
+        "a value refused for a reason, said to be refused for a bound",
+        lambda c: "value" in c and c.get("refused", {}).get("reason") == "DIGIT",
+        lambda c: c.__setitem__("refused", {"constraint": "max"}),
+    )
+    plant(
+        "a value refused for a bound, said to be refused for a reason",
+        lambda c: "value" in c and c.get("refused", {}).get("constraint") == "max",
+        lambda c: c.__setitem__("refused", {"reason": "DIGIT"}),
+    )
+    plant(
+        "a spelling out of bounds, written otherwise",
+        lambda c: accepted(c) and "max_length" in c.get("options", {}) and "input" in c
+        and len(c["written"]) > c["options"]["max_length"],
+        lambda c: c.update(written=c["written"] + "0"),
+    )
     # The options: refused where they are not, and a case that is refused which is not.
     for fmt in FORMATS:
         def mend_options(case):

@@ -7,8 +7,11 @@ use std::{env, fs};
 
 use serde_json::{Map, Value};
 
-const VERSION: &str = "The cases are written to version 2 of the case format.";
+const VERSION: &str = "The cases are written to version 3 of the case format.";
 const VERSION_START: &str = "The cases are written to version ";
+
+/// The constraints that bound a length, beside which alone a refusal holds a `count`.
+const LENGTHS: [&str; 3] = ["min_length", "max_length", "length"];
 
 pub struct Case {
     pub id: String,
@@ -40,8 +43,10 @@ pub enum Answer {
     Accepted(Value, Option<String>),
     /// The text that the writer writes for a value.
     Written(String),
+    /// A reason, and the index where a read states one: a refused write states none.
     Reason(String, Option<usize>),
-    Constraint(String),
+    /// The option or rule broken, and the count a refusal for a length holds.
+    Constraint(String, Option<u64>),
     Options,
 }
 
@@ -50,6 +55,8 @@ pub struct Suite {
     pub cases: Vec<Case>,
     /// The capabilities the README lists, each with the number of cases it says mark it.
     pub capabilities: BTreeMap<String, usize>,
+    /// The writer's reasons the README lists, in the order of their names.
+    pub writer_reasons: BTreeSet<String>,
     /// What breaks the contract, each with its file.
     pub faults: Vec<String>,
 }
@@ -89,7 +96,7 @@ pub fn check_version(contract: &str) -> Result<(), String> {
         Some(line) => {
             let found = line[VERSION_START.len()..].split(' ').next().unwrap_or("");
             Err(format!(
-                "the suite is of version {found} of the case format, and this reader reads 2"
+                "the suite is of version {found} of the case format, and this reader reads 3"
             ))
         }
         None => Err("the suite's README states no version of the case format".into()),
@@ -105,6 +112,7 @@ pub fn read(directory: &Path) -> Suite {
         files: 0,
         cases: Vec::new(),
         capabilities: capabilities(&contract),
+        writer_reasons: writer_reasons(&contract),
         faults: Vec::new(),
     };
     let mut ids = BTreeSet::new();
@@ -121,9 +129,14 @@ pub fn read(directory: &Path) -> Suite {
         .collect();
     for (name, path) in names {
         suite.files += 1;
-        if let Err(fault) = read_file(&name, &path, &mut ids, &mut suite.cases) {
-            suite.faults.push(format!("{name}: {fault}"));
+        // A fault of a case is the case's, and the file's other cases are read.
+        let mut faults = Vec::new();
+        if let Err(fault) = read_file(&name, &path, &mut ids, &mut suite.cases, &mut faults) {
+            faults.push(fault);
         }
+        suite
+            .faults
+            .extend(faults.into_iter().map(|fault| format!("{name}: {fault}")));
     }
     if suite.cases.is_empty() {
         suite.faults.push("the suite holds no case".into());
@@ -136,6 +149,7 @@ fn read_file(
     path: &Path,
     ids: &mut BTreeSet<String>,
     cases: &mut Vec<Case>,
+    faults: &mut Vec<String>,
 ) -> Result<(), String> {
     if !fs::symlink_metadata(path).is_ok_and(|found| found.is_file()) {
         return Err("is no regular file".into());
@@ -158,16 +172,18 @@ fn read_file(
     };
     nothing_left(&file)?;
     for (at, case) in stated.into_iter().enumerate() {
-        let case = read_case(&family, case).map_err(|fault| format!("case {at}: {fault}"))?;
-        if !ids.insert(case.id.clone()) {
-            return Err(format!("{} appears twice", case.id));
+        match read_case(&family, case) {
+            Ok(case) if !ids.insert(case.id.clone()) => {
+                faults.push(format!("{} appears twice", case.id));
+            }
+            Ok(case) => cases.push(case),
+            Err(fault) => faults.push(format!("case {at}: {fault}")),
         }
-        cases.push(case);
     }
     Ok(())
 }
 
-fn read_case(family: &str, case: Value) -> Result<Case, String> {
+pub fn read_case(family: &str, case: Value) -> Result<Case, String> {
     if holds_null(&case) {
         return Err("holds null".into());
     }
@@ -211,6 +227,13 @@ fn read_case(family: &str, case: Value) -> Result<Case, String> {
                 return Err(format!(
                     "{id} reads nothing and refuses more than its options"
                 ));
+            }
+            // A value has no position, so its refusal names none.
+            if matches!(
+                (asked, &answer),
+                (Asked::Value(_), Answer::Reason(_, Some(_)))
+            ) {
+                return Err(format!("{id} refuses a value at an index"));
             }
             answer
         }
@@ -272,6 +295,20 @@ fn capabilities(contract: &str) -> BTreeMap<String, usize> {
     found
 }
 
+/// The reasons of the README's table of the writer's reasons: the first cell of each row.
+fn writer_reasons(contract: &str) -> BTreeSet<String> {
+    let mut lines = contract
+        .lines()
+        .skip_while(|line| *line != "## The writer's reasons");
+    lines.next();
+    lines
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("| `"))
+        .filter_map(|cell| cell.split('`').next())
+        .map(str::to_owned)
+        .collect()
+}
+
 fn read_refusal(refused: Value) -> Result<Answer, String> {
     let mut refused = object(refused)?;
     let answer = if let Some(reason) = refused.remove("reason") {
@@ -281,7 +318,22 @@ fn read_refusal(refused: Value) -> Result<Answer, String> {
             .transpose()?;
         Answer::Reason(string(reason)?, index.map(|index| index as usize))
     } else if let Some(constraint) = refused.remove("constraint") {
-        Answer::Constraint(string(constraint)?)
+        let constraint = string(constraint)?;
+        // A count stands beside a constraint that bounds a length, and beside no other.
+        let count = refused
+            .remove("count")
+            .map(|count| count.as_u64().ok_or("`count` is no count"))
+            .transpose()?;
+        match (LENGTHS.contains(&constraint.as_str()), count) {
+            (true, None) => return Err(format!("refuses for {constraint} with no `count`")),
+            (false, Some(_)) => {
+                return Err(format!(
+                    "holds a `count` beside {constraint}, which bounds no length"
+                ));
+            }
+            _ => {}
+        }
+        Answer::Constraint(constraint, count)
     } else if take(&mut refused, "options")? == Value::Bool(true) {
         Answer::Options
     } else {

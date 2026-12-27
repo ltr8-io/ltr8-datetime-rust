@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateFormat, DateTimeFormat, DateTimeParserError, DateTimeReason,
-    Duration, DurationFormat, EpochSecondsFormat, Limit, OffsetDateTime, OffsetTime, Period,
-    PeriodFormat, RangeError, SpanParserError, SpanReason, TimeFormat, ZReading,
+    BuildError, Constraint, Date, DateFormat, DateTimeBound, DateTimeFormat, DateTimeParserError,
+    DateTimeReason, Duration, DurationFormat, EpochSecondsFormat, Limit, OffsetDateTime,
+    OffsetTime, Period, PeriodFormat, RangeError, SpanBound, SpanParserError, SpanReason,
+    TimeFormat, ZReading,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -28,10 +29,35 @@ type Fields = BTreeMap<&'static str, Item>;
 #[derive(Debug, PartialEq)]
 enum Said {
     Accepted(Fields),
-    Reason(&'static str, usize),
-    /// A refusal of the limit kind: the limit's name in the suite's terms, and its index.
-    Limit(&'static str, usize),
-    Constraint(&'static str),
+    Refused(Refused),
+}
+
+/// The kinds of refusal that the contract tells apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Syntax,
+    Limit,
+    Constraint,
+    /// A value that the form cannot spell, for a writer's reason.
+    Unwritable,
+}
+
+/// A refusal's figure: a number, or a bound in its format's own type.
+#[derive(Debug, Clone, PartialEq)]
+enum Figure {
+    Number(i128),
+    Value(Val),
+}
+
+/// A refusal in the suite's terms: its kind, its reason or constraint, its index where it names
+/// one, and its count and bound where it carries them.
+#[derive(Debug, Clone, PartialEq)]
+struct Refused {
+    kind: Kind,
+    name: &'static str,
+    index: Option<usize>,
+    count: Option<u64>,
+    bound: Option<Figure>,
 }
 
 /// A value of any of the six formats: a count of seconds is an `i64`.
@@ -111,14 +137,12 @@ impl Val {
                 fields.insert("months", int(i64::from(period.months())));
             }
             Val::Seconds(seconds) => {
-                // The count's text is the one its write writes, through a format that holds
-                // every count back from no write.
+                // The text answer is the count's canonical text, which its write writes. The
+                // format of the widest bounds writes every count that a read gives.
                 let mut text = String::new();
-                if let Fmt::EpochSeconds(widest) = Fmt::permissive(self, ZReading::default()) {
-                    widest
-                        .write(&mut text, *seconds)
-                        .expect("a count of the widest bounds");
-                }
+                widest()
+                    .write(&mut text, *seconds)
+                    .expect("a count of the widest bounds");
                 fields.insert("seconds", int(*seconds));
                 fields.insert("text", Item::Text(text));
             }
@@ -198,20 +222,26 @@ enum Made {
 enum Asking {
     Asked,
     Unspeakable,
+    /// An accepted case whose `written` breaks a bound on the spelling that its text keeps.
+    OutOfBounds,
 }
 
 /// The cases run that state an option below 0, which no `u64` holds, so that they run as refusals
 /// of the options.
 const UNSPEAKABLE: usize = 10;
 
+/// The accepted cases whose `written` breaks a bound on the spelling that their text keeps, which
+/// the README's The length of a text lists.
+const OUT_OF_BOUNDS: usize = 14;
+
 /// The families of the suite and the cases of each, as the hub's README states them.
-const FAMILIES: [(&str, usize); 33] = [
+const FAMILIES: [(&str, usize); 34] = [
     ("choice-duration-forms", 16),
     ("choice-fraction-length", 22),
     ("choice-leap-second", 11),
     ("choice-length-limit", 200),
     ("choice-span-range", 29),
-    ("choice-writing", 46),
+    ("choice-writing", 50),
     ("choice-z-reading", 812),
     ("date-fields", 428),
     ("date-grammar", 122),
@@ -224,7 +254,7 @@ const FAMILIES: [(&str, usize); 33] = [
     ("epoch-seconds-length", 92),
     ("epoch-seconds-options", 357),
     ("epoch-seconds-range", 127),
-    ("epoch-seconds-writing", 33),
+    ("epoch-seconds-writing", 63),
     ("first-fault", 35),
     ("fractions", 108),
     ("host-patterns", 322),
@@ -239,28 +269,30 @@ const FAMILIES: [(&str, usize); 33] = [
     ("sampled", 399),
     ("time-fields", 99),
     ("time-grammar", 461),
+    ("writing-options", 83),
 ];
 
 /// The formats and the cases of each.
 const FORMATS: [(&str, usize); 6] = [
-    ("date", 872),
-    ("date-time", 1283),
-    ("duration", 1061),
-    ("epoch-seconds", 1451),
-    ("period", 599),
-    ("time", 1549),
+    ("date", 885),
+    ("date-time", 1297),
+    ("duration", 1089),
+    ("epoch-seconds", 1481),
+    ("period", 618),
+    ("time", 1562),
 ];
 
 /// The capabilities the port declares that it lacks, and the cases of each that it skips, where a
 /// case marks more than one the first of these that [`marks`] gives. `octets`, `epoch_seconds` and
 /// `max_digits` are not among them: the port reads octets, and has the format of a count of seconds
 /// and its bound on the digits. `FRACTION` is the write of an instant with a fraction of a second,
-/// which an `i64` of seconds cannot hold.
+/// which an `i64` of seconds cannot hold. Nor are `write_options`, `write_reasons` and `count`: a
+/// write takes every option, and its refusal carries its reason or constraint and a length's count.
 const DECLARED: [(&str, usize); 5] = [
-    ("FRACTION", 15),
-    ("MAGNITUDE", 4),
-    ("MONTHS_RANGE", 2),
-    ("YEAR", 8),
+    ("FRACTION", 17),
+    ("MAGNITUDE", 5),
+    ("MONTHS_RANGE", 3),
+    ("YEAR", 11),
     ("lone_surrogates", 27),
 ];
 
@@ -289,6 +321,17 @@ fn marks(case: &Case) -> Vec<&'static str> {
     if case.options.contains_key("max_digits") {
         marked.push("max_digits");
     }
+    if let Asked::Value(_) = &case.asked {
+        if case.options.keys().any(|name| name != "z_reading") {
+            marked.push("write_options");
+        }
+        if !matches!(case.answer, Answer::Written(_)) {
+            marked.push("write_reasons");
+        }
+    }
+    if matches!(case.answer, Answer::Constraint(_, Some(_))) {
+        marked.push("count");
+    }
     marked
 }
 
@@ -298,7 +341,7 @@ fn the_port_answers_every_case() {
     let mut failures = Vec::new();
     let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
     let mut marked: BTreeMap<&str, usize> = BTreeMap::new();
-    let (mut ran, mut unspeakable) = (0, 0);
+    let (mut ran, mut unspeakable, mut out_of_bounds) = (0, 0, 0);
     let mut families: BTreeMap<&str, usize> = BTreeMap::new();
     let mut formats: BTreeMap<&str, usize> = BTreeMap::new();
     for case in &suite.cases {
@@ -321,29 +364,44 @@ fn the_port_answers_every_case() {
         match judge(case) {
             Ok(Asking::Asked) => {}
             Ok(Asking::Unspeakable) => unspeakable += 1,
+            Ok(Asking::OutOfBounds) => out_of_bounds += 1,
             Err(what) => failures.push(format!("{}: {what}", case.id)),
         }
     }
     let skips: usize = skipped.values().sum();
     println!(
         "{} files, {ran} cases run, {} passed, {skips} skipped ({skipped:?}), {} faults; \
-         {unspeakable} of those run state an option that a u64 cannot hold",
+         {unspeakable} of those run state an option that a u64 cannot hold, and \
+         {out_of_bounds} a spelling out of bounds",
         suite.files,
         ran - failures.len(),
         suite.faults.len()
     );
-    assert!(suite.faults.is_empty(), "{:#?}", suite.faults);
-    assert!(
-        failures.is_empty(),
-        "{} failed: {failures:#?}",
-        failures.len()
-    );
+    // Every fault, every failure and every count that differs is reported at once, so that a
+    // suite with several wrong things in it names each.
+    let mut wrong: Vec<String> = suite.faults.clone();
+    wrong.extend(failures);
+    let mut held = |what: &str, same: bool, found: String| {
+        if !same {
+            wrong.push(format!("{what}: {found}"));
+        }
+    };
     // The counts are of the commit that the suite is pinned to, so that none goes unasked unseen.
-    assert_eq!(families, BTreeMap::from(FAMILIES));
-    assert_eq!(formats, BTreeMap::from(FORMATS));
-    assert_eq!(
-        (suite.files, suite.cases.len(), ran, skips),
-        (33, 6815, 6759, 56)
+    held(
+        "the families",
+        families == BTreeMap::from(FAMILIES),
+        format!("{families:?}"),
+    );
+    held(
+        "the formats",
+        formats == BTreeMap::from(FORMATS),
+        format!("{formats:?}"),
+    );
+    let counts = (suite.files, suite.cases.len(), ran, skips);
+    held(
+        "files, cases, run and skipped",
+        counts == (34, 6932, 6869, 63),
+        format!("{counts:?}"),
     );
     // The README's table of capabilities is held to the cases that mark each: the table is what
     // the cases hold, a declaration that marks no case is a failure, and so is a skip that none
@@ -353,29 +411,48 @@ fn the_port_answers_every_case() {
         .iter()
         .map(|(name, count)| (name.as_str(), *count))
         .collect();
-    assert_eq!(table, marked, "the README's table is what the cases mark");
-    assert_eq!(
-        table,
-        BTreeMap::from([
-            ("FRACTION", 15),
-            ("MAGNITUDE", 4),
-            ("MONTHS_RANGE", 2),
-            ("YEAR", 8),
-            ("epoch_seconds", 1451),
-            ("lone_surrogates", 27),
-            ("max_digits", 360),
-            ("octets", 511),
-        ])
+    held(
+        "README.md: the table of capabilities is what the cases mark",
+        table == marked,
+        format!("{table:?} against {marked:?}"),
     );
-    assert_eq!(skipped, BTreeMap::from(DECLARED), "each skip is marked");
-    for (name, count) in DECLARED {
-        assert!(count > 0, "{name} marks a case");
-    }
-    assert_eq!(marked["octets"], 511, "the cases of octets are counted");
-    assert_eq!(
-        unspeakable, UNSPEAKABLE,
-        "the cases of an option below 0 are run, as refusals of the options"
+    let pinned = BTreeMap::from([
+        ("FRACTION", 17),
+        ("MAGNITUDE", 5),
+        ("MONTHS_RANGE", 3),
+        ("YEAR", 11),
+        ("count", 178),
+        ("epoch_seconds", 1481),
+        ("lone_surrogates", 27),
+        ("max_digits", 368),
+        ("octets", 511),
+        ("write_options", 117),
+        ("write_reasons", 114),
+    ]);
+    held("the capabilities", table == pinned, format!("{table:?}"));
+    // The writer's reasons that the README lists are those this reader gives `Unwritable`.
+    let reasons: Vec<&str> = suite.writer_reasons.iter().map(String::as_str).collect();
+    held(
+        "README.md: the writer's reasons",
+        reasons == WRITER_REASONS,
+        format!("{reasons:?}"),
     );
+    held(
+        "each skip is marked",
+        skipped == BTreeMap::from(DECLARED),
+        format!("{skipped:?}"),
+    );
+    held(
+        "the cases of an option below 0 are run, as refusals of the options",
+        unspeakable == UNSPEAKABLE,
+        format!("{unspeakable}"),
+    );
+    held(
+        "the spellings out of bounds that the README lists are each refused",
+        out_of_bounds == OUT_OF_BOUNDS,
+        format!("{out_of_bounds}"),
+    );
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
 /// A suite of another version of the case format is refused, and the message names the one found.
@@ -384,15 +461,15 @@ fn a_suite_of_another_version_is_refused_by_name() {
     let readme = |line: &str| format!("# The suite\n\n{line}\n\n## The version\n");
     assert_eq!(
         suite::check_version(&readme(
-            "The cases are written to version 2 of the case format."
+            "The cases are written to version 3 of the case format."
         )),
         Ok(())
     );
     assert_eq!(
         suite::check_version(&readme(
-            "The cases are written to version 3 of the case format."
+            "The cases are written to version 2 of the case format."
         )),
-        Err("the suite is of version 3 of the case format, and this reader reads 2".into())
+        Err("the suite is of version 2 of the case format, and this reader reads 3".into())
     );
     assert_eq!(
         suite::check_version("# The suite\n"),
@@ -419,14 +496,448 @@ fn text_case(format: &str, input: &str, answer: Answer, options: Value) -> Case 
 }
 
 fn value_case(format: &str, fields: Value, answer: Answer) -> Case {
+    value_case_with(format, fields, json!({}), answer)
+}
+
+fn value_case_with(format: &str, fields: Value, options: Value, answer: Answer) -> Case {
     Case {
         id: "a-case".into(),
         format: format.into(),
-        options: Map::new(),
+        options: options.as_object().expect("an object").clone(),
         asked: Asked::Value(fields.as_object().expect("an object").clone()),
         answer,
         lone_surrogates: false,
     }
+}
+
+/// What a format of these options reads of the text, in the suite's terms.
+fn read_with(format: &str, options: Value, text: &str) -> Said {
+    let Ok(Made::Format(fmt)) = make(format, options.as_object().expect("an object")) else {
+        panic!("options that make no format");
+    };
+    said_of(&fmt.ask(text).expect("reads that agree"))
+}
+
+fn refusal(said: Said) -> Refused {
+    match said {
+        Said::Refused(refused) => refused,
+        other => panic!("{other:?} is no refusal"),
+    }
+}
+
+/// A reader's own tests: each comparison that the reader makes of a read fails a wrong answer put
+/// in place of the port's, one part of it at a time, and passes the right one. A comparison that
+/// no wrong answer fails would compare nothing, and the suite passing could not show it.
+#[test]
+fn each_comparison_of_a_read_fails_a_wrong_answer_in_place_of_the_ports() {
+    let fails = |expected: &Said, wrong: Said, what: &str| {
+        assert!(
+            read_differs(expected, &wrong).is_some(),
+            "{what}: {wrong:?}"
+        );
+    };
+    // A refusal for a length: its kind, its constraint, its count and its bound.
+    let length = Said::Refused(Refused {
+        kind: Kind::Constraint,
+        name: "max_length",
+        index: None,
+        count: Some(5),
+        bound: Some(Figure::Number(3)),
+    });
+    let answered = read_with("duration", json!({ "max_length": 3 }), "PT24H");
+    assert_eq!(read_differs(&length, &answered), None);
+    let answered = refusal(answered);
+    for (what, wrong) in [
+        (
+            "another kind",
+            Refused {
+                kind: Kind::Limit,
+                ..answered.clone()
+            },
+        ),
+        (
+            "another constraint",
+            Refused {
+                name: "min_length",
+                ..answered.clone()
+            },
+        ),
+        (
+            "another count",
+            Refused {
+                count: Some(6),
+                ..answered.clone()
+            },
+        ),
+        (
+            "no count",
+            Refused {
+                count: None,
+                ..answered.clone()
+            },
+        ),
+        (
+            "another bound",
+            Refused {
+                bound: Some(Figure::Number(4)),
+                ..answered.clone()
+            },
+        ),
+        (
+            "no bound",
+            Refused {
+                bound: None,
+                ..answered.clone()
+            },
+        ),
+    ] {
+        fails(&length, Said::Refused(wrong), what);
+    }
+    // The same wrong answers as the port gives them for other texts and options.
+    fails(
+        &length,
+        read_with("duration", json!({ "max_length": 3 }), "PT240H"),
+        "a count",
+    );
+    fails(
+        &length,
+        read_with("duration", json!({ "max_length": 4 }), "PT24H"),
+        "a bound",
+    );
+    fails(
+        &length,
+        read_with("duration", json!({ "min_length": 6 }), "PT24H"),
+        "a length",
+    );
+    fails(
+        &length,
+        read_with("duration", json!({}), "PT24H"),
+        "a verdict",
+    );
+
+    // A refusal for a reason: its kind, its reason and its index.
+    let reason = Said::Refused(Refused {
+        kind: Kind::Syntax,
+        name: "DESIGNATOR",
+        index: Some(3),
+        count: None,
+        bound: None,
+    });
+    let answered = read_with("duration", json!({}), "P1Dx");
+    assert_eq!(read_differs(&reason, &answered), None);
+    let answered = refusal(answered);
+    for (what, wrong) in [
+        (
+            "another kind",
+            Refused {
+                kind: Kind::Constraint,
+                ..answered.clone()
+            },
+        ),
+        (
+            "another reason",
+            Refused {
+                name: "TRAILING",
+                ..answered.clone()
+            },
+        ),
+        (
+            "another index",
+            Refused {
+                index: Some(4),
+                ..answered.clone()
+            },
+        ),
+    ] {
+        fails(&reason, Said::Refused(wrong), what);
+    }
+    fails(
+        &reason,
+        read_with("duration", json!({}), "P10Dx"),
+        "an index",
+    );
+    fails(
+        &reason,
+        read_with("duration", json!({}), "P1Wx"),
+        "a reason",
+    );
+
+    // A bound on the value, in its own type, and the constraint it names.
+    let max = Said::Refused(Refused {
+        kind: Kind::Constraint,
+        name: "max",
+        index: None,
+        count: None,
+        bound: Some(
+            bound_by_rule(
+                "duration",
+                json!({ "max": "PT59M" }).as_object().unwrap(),
+                "max",
+            )
+            .unwrap(),
+        ),
+    });
+    assert_eq!(
+        read_differs(
+            &max,
+            &read_with("duration", json!({ "max": "PT59M" }), "PT1H")
+        ),
+        None
+    );
+    fails(
+        &max,
+        read_with("duration", json!({ "max": "PT58M" }), "PT1H"),
+        "a bound",
+    );
+    fails(
+        &max,
+        read_with("duration", json!({ "exclusive_max": "PT59M" }), "PT1H"),
+        "a bound's name",
+    );
+    // A count's bound by default.
+    let count = Said::Refused(Refused {
+        kind: Kind::Constraint,
+        name: "max",
+        index: None,
+        count: None,
+        bound: Some(Figure::Number(253_402_300_799)),
+    });
+    assert_eq!(
+        read_differs(
+            &count,
+            &read_with("epoch-seconds", json!({}), "253402300800")
+        ),
+        None
+    );
+    fails(
+        &count,
+        read_with("epoch-seconds", json!({ "max": 1 }), "253402300800"),
+        "a bound",
+    );
+
+    // A limit, and the figure it carries.
+    let limit = Said::Refused(Refused {
+        kind: Kind::Limit,
+        name: "MONTHS_RANGE",
+        index: Some(1),
+        count: None,
+        bound: Some(limit_bound("MONTHS_RANGE", false)),
+    });
+    let answered = read_with("period", json!({}), "P2147483648M");
+    assert_eq!(read_differs(&limit, &answered), None);
+    let answered = refusal(answered);
+    for (what, wrong) in [
+        (
+            "another kind",
+            Refused {
+                kind: Kind::Syntax,
+                ..answered.clone()
+            },
+        ),
+        (
+            "another bound",
+            Refused {
+                bound: Some(limit_bound("MONTHS_RANGE", true)),
+                ..answered.clone()
+            },
+        ),
+    ] {
+        fails(&limit, Said::Refused(wrong), what);
+    }
+
+    // The value read, and the verdict either way.
+    let date =
+        Said::Accepted(shape("date", &json!({ "day": 1, "month": 1, "year": 2026 })).unwrap());
+    assert_eq!(
+        read_differs(&date, &read_with("date", json!({}), "2026-01-01")),
+        None
+    );
+    fails(
+        &date,
+        read_with("date", json!({}), "2026-01-02"),
+        "another value read",
+    );
+    fails(
+        &date,
+        read_with("date", json!({}), "2026-01-32"),
+        "a refusal of a text read",
+    );
+    let refused = Said::Refused(Refused {
+        kind: Kind::Syntax,
+        name: "DAY",
+        index: Some(8),
+        count: None,
+        bound: None,
+    });
+    assert_eq!(
+        read_differs(&refused, &read_with("date", json!({}), "2026-01-32")),
+        None
+    );
+    fails(
+        &refused,
+        read_with("date", json!({}), "2026-01-01"),
+        "a value read of a text refused",
+    );
+}
+
+/// A reader's own tests of a write: the text written, the verdict, the refusal part by part, a
+/// refused write that appends to its sink, and the check of a write, each wrong in place of the
+/// port's answer, fail; the right ones pass, and an index of a write is not compared.
+#[test]
+fn each_comparison_of_a_write_fails_a_wrong_answer_in_place_of_the_ports() {
+    let writes = |answer: Result<(), Refused>, appended: &str, check: bool| Writes {
+        answers: vec![("a write", answer, format!("{BEFORE}{appended}"))],
+        checks: vec![("a check", check)],
+    };
+    let length = Refused {
+        kind: Kind::Constraint,
+        name: "max_length",
+        index: None,
+        count: Some(5),
+        bound: Some(Figure::Number(3)),
+    };
+
+    // A value written.
+    let written = Wanted::Written("PT24H".into());
+    assert_eq!(
+        writes_differ(&written, &writes(Ok(()), "PT24H", true)),
+        None
+    );
+    for (what, wrong) in [
+        ("another text", writes(Ok(()), "P1D", true)),
+        (
+            "a refusal of a value written",
+            writes(Err(length.clone()), "", false),
+        ),
+        // The same, of a check that answers as the case does, so that the verdict alone fails it.
+        (
+            "a refusal of a value written, checked as writable",
+            writes(Err(length.clone()), "", true),
+        ),
+        ("a check that answers false", writes(Ok(()), "PT24H", false)),
+    ] {
+        assert!(writes_differ(&written, &wrong).is_some(), "{what}");
+    }
+    let over = Writes {
+        answers: vec![("a write", Ok(()), "PT24H".into())],
+        checks: Vec::new(),
+    };
+    assert!(
+        writes_differ(&written, &over).is_some(),
+        "a sink written over"
+    );
+
+    // A value refused.
+    let refused = Wanted::Refused(length.clone());
+    assert_eq!(
+        writes_differ(&refused, &writes(Err(length.clone()), "", false)),
+        None
+    );
+    let at = Refused {
+        index: Some(4),
+        ..length.clone()
+    };
+    assert_eq!(
+        writes_differ(&refused, &writes(Err(at), "", false)),
+        None,
+        "an index of a write is not compared"
+    );
+    for (what, wrong) in [
+        (
+            "a text written for a refusal",
+            writes(Ok(()), "PT24H", false),
+        ),
+        (
+            "a refused write that appends",
+            writes(Err(length.clone()), "P", false),
+        ),
+        (
+            "a check that answers true",
+            writes(Err(length.clone()), "", true),
+        ),
+        (
+            "another kind",
+            writes(
+                Err(Refused {
+                    kind: Kind::Syntax,
+                    ..length.clone()
+                }),
+                "",
+                false,
+            ),
+        ),
+        (
+            "another constraint",
+            writes(
+                Err(Refused {
+                    name: "min_length",
+                    ..length.clone()
+                }),
+                "",
+                false,
+            ),
+        ),
+        (
+            "another count",
+            writes(
+                Err(Refused {
+                    count: Some(6),
+                    ..length.clone()
+                }),
+                "",
+                false,
+            ),
+        ),
+        (
+            "another bound",
+            writes(
+                Err(Refused {
+                    bound: Some(Figure::Number(4)),
+                    ..length.clone()
+                }),
+                "",
+                false,
+            ),
+        ),
+    ] {
+        assert!(writes_differ(&refused, &wrong).is_some(), "{what}");
+    }
+    // A writer's reason, given with the refusal of a value that cannot be written.
+    let year = Refused {
+        kind: Kind::Unwritable,
+        name: "YEAR",
+        index: None,
+        count: None,
+        bound: None,
+    };
+    let unwritable = Wanted::Refused(year.clone());
+    assert_eq!(
+        writes_differ(&unwritable, &writes(Err(year.clone()), "", false)),
+        None
+    );
+    let magnitude = Refused {
+        name: "MAGNITUDE",
+        ..year.clone()
+    };
+    assert!(writes_differ(&unwritable, &writes(Err(magnitude), "", false)).is_some());
+    let syntax = Refused {
+        kind: Kind::Syntax,
+        ..year
+    };
+    assert!(writes_differ(&unwritable, &writes(Err(syntax), "", false)).is_some());
+
+    // The port's own writes, through the same comparison.
+    let Ok(Made::Format(fmt)) = make("duration", json!({ "max_length": 3 }).as_object().unwrap())
+    else {
+        panic!("a format");
+    };
+    let day = Val::Duration(Duration::from_nanoseconds(86_400_000_000_000).unwrap());
+    assert_eq!(writes_differ(&refused, &fmt.writes(&day).unwrap()), None);
+    let hour = Val::Duration(Duration::from_nanoseconds(3_600_000_000_000).unwrap());
+    assert!(
+        writes_differ(&refused, &fmt.writes(&hour).unwrap()).is_some(),
+        "a count of 4"
+    );
 }
 
 fn accepted(value: Value, written: Option<&str>) -> Answer {
@@ -517,6 +1028,34 @@ fn an_unknown_member_of_an_answer_fails() {
     assert!(fault.contains("no boolean"), "{fault}");
 }
 
+/// A count stands beside a refusal for a length and beside no other, and a value is refused at no
+/// index: each other is a fault of the suite.
+#[test]
+fn a_count_or_an_index_out_of_its_place_is_a_fault() {
+    let case = |members: Value| suite::read_case("f", members).map(|_| ());
+    let refused = |refused: Value| {
+        case(json!({ "id": "f.1", "format": "duration", "input": "PT1H", "refused": refused }))
+    };
+    assert_eq!(
+        refused(json!({ "constraint": "max_length", "count": 4 })),
+        Ok(())
+    );
+    assert_eq!(refused(json!({ "constraint": "max" })), Ok(()));
+    let fault = refused(json!({ "constraint": "max_length" })).expect_err("a fault");
+    assert!(fault.contains("no `count`"), "{fault}");
+    let fault = refused(json!({ "constraint": "max", "count": 4 })).expect_err("a fault");
+    assert!(fault.contains("bounds no length"), "{fault}");
+    let fault = refused(json!({ "reason": "DIGIT", "index": 0, "count": 4 })).expect_err("a fault");
+    assert!(fault.contains("count"), "{fault}");
+    let value = |refused: Value| {
+        case(json!({ "id": "f.1", "format": "duration",
+            "value": { "nanoseconds": "1" }, "refused": refused }))
+    };
+    assert_eq!(value(json!({ "reason": "MAGNITUDE" })), Ok(()));
+    let fault = value(json!({ "reason": "MAGNITUDE", "index": 0 })).expect_err("a fault");
+    assert!(fault.contains("at an index"), "{fault}");
+}
+
 /// A stated index that is past the end of its text is a fault of the suite, and not an index
 /// that clamps.
 #[test]
@@ -536,7 +1075,8 @@ fn an_index_past_the_end_of_its_text_is_a_fault() {
 #[test]
 fn a_wrong_answer_fails() {
     let none = || json!({});
-    let constraint = |name: &str| Answer::Constraint(name.into());
+    let constraint = |name: &str| Answer::Constraint(name.into(), None);
+    let length = |name: &str, count: u64| Answer::Constraint(name.into(), Some(count));
     let date = |day: i64| json!({ "day": day, "month": 1, "year": 2026 });
     let time = |nanosecond: i64, offset: i64, unknown: bool| {
         json!({ "hour": 10, "minute": 0, "nanosecond": nanosecond, "offset_minutes": offset,
@@ -592,7 +1132,7 @@ fn a_wrong_answer_fails() {
         text_case(
             "duration",
             "PT1H",
-            constraint("max_length"),
+            length("max_length", 4),
             json!({ "max_length": 3 }),
         ),
         text_case(
@@ -637,13 +1177,45 @@ fn a_wrong_answer_fails() {
         text_case(
             "epoch-seconds",
             "-1",
-            constraint("min_length"),
+            length("min_length", 2),
             json!({ "min_length": 3 }),
         ),
         value_case(
             "epoch-seconds",
             json!({ "seconds": -2, "nanosecond": 0 }),
             Answer::Written("-2".into()),
+        ),
+        // Version 3's: a value written under its own options, and refused for a length with
+        // its count, for a bound by default and for a run of digits; and a spelling out of
+        // bounds, whose write is refused for the length that its text keeps.
+        value_case_with(
+            "duration",
+            json!({ "nanoseconds": "3600000000000" }),
+            json!({ "max_length": 3 }),
+            length("max_length", 4),
+        ),
+        value_case_with(
+            "duration",
+            json!({ "nanoseconds": "3600000000000" }),
+            json!({ "max_length": 4, "min": "PT1H" }),
+            Answer::Written("PT1H".into()),
+        ),
+        value_case(
+            "epoch-seconds",
+            json!({ "seconds": 253_402_300_800_i64, "nanosecond": 0 }),
+            constraint("max"),
+        ),
+        value_case_with(
+            "epoch-seconds",
+            json!({ "seconds": 1000, "nanosecond": 0 }),
+            json!({ "max_digits": 3 }),
+            Answer::Reason("DIGIT".into(), None),
+        ),
+        text_case(
+            "duration",
+            "P1D",
+            accepted(json!({ "nanoseconds": "86400000000000" }), Some("PT24H")),
+            json!({ "max_length": 3 }),
         ),
     ] {
         assert_eq!(
@@ -743,7 +1315,7 @@ fn a_wrong_answer_fails() {
         text_case(
             "duration",
             "PT1H",
-            constraint("min_length"),
+            length("min_length", 4),
             json!({ "max_length": 3 }),
         ),
         text_case(
@@ -813,7 +1385,7 @@ fn a_wrong_answer_fails() {
         text_case(
             "epoch-seconds",
             "-1",
-            constraint("min_length"),
+            length("min_length", 2),
             json!({ "min_length": 2 }),
         ),
         value_case(
@@ -827,6 +1399,53 @@ fn a_wrong_answer_fails() {
             "date",
             json!({ "day": 1, "month": 2, "year": 2026 }),
             Answer::Reason("YEAR".into(), None),
+        ),
+        // Version 3's, each wrong in one part.
+        value_case_with(
+            "duration",
+            json!({ "nanoseconds": "3600000000000" }),
+            json!({ "max_length": 3 }),
+            length("max_length", 5),
+        ),
+        value_case_with(
+            "duration",
+            json!({ "nanoseconds": "3600000000000" }),
+            json!({ "max_length": 3 }),
+            Answer::Written("PT1H".into()),
+        ),
+        value_case_with(
+            "duration",
+            json!({ "nanoseconds": "3600000000000" }),
+            json!({ "max_length": 4, "min": "PT1H" }),
+            constraint("min"),
+        ),
+        value_case(
+            "epoch-seconds",
+            json!({ "seconds": 253_402_300_800_i64, "nanosecond": 0 }),
+            constraint("min"),
+        ),
+        value_case(
+            "epoch-seconds",
+            json!({ "seconds": 253_402_300_800_i64, "nanosecond": 0 }),
+            Answer::Written("253402300800".into()),
+        ),
+        value_case_with(
+            "epoch-seconds",
+            json!({ "seconds": 1000, "nanosecond": 0 }),
+            json!({ "max_digits": 3 }),
+            constraint("max"),
+        ),
+        text_case(
+            "duration",
+            "P1D",
+            accepted(json!({ "nanoseconds": "86400000000000" }), Some("PT25H")),
+            json!({ "max_length": 3 }),
+        ),
+        text_case(
+            "duration",
+            "PT1H",
+            length("max_length", 5),
+            json!({ "max_length": 3 }),
         ),
     ];
     for case in wrong {
@@ -862,7 +1481,7 @@ fn judge(case: &Case) -> Result<Asking, String> {
         _ => return Err("the options are refused".into()),
     };
     if let Asked::Value(fields) = &case.asked {
-        return judge_value_written(format, fields, case);
+        return judge_value(case, &fmt, fields);
     }
     let (text, units): (Vec<u8>, Option<&str>) = match &case.asked {
         Asked::Text(text) => (text.as_bytes().to_vec(), Some(text)),
@@ -876,16 +1495,34 @@ fn judge(case: &Case) -> Result<Asking, String> {
                 return Err(format!("states {reason} with no index, which a read has"));
             };
             let index = byte_index(units, &text, *index)?;
-            // A case refused for a listed limit passes only if the refusal is of the limit kind.
-            match limits().contains(reason.as_str()) {
-                true => Said::Limit(limit_named(reason)?, index),
-                false => Said::Reason(reason_named(format, reason)?, index),
-            }
+            // A case refused for a listed limit passes only if the refusal is of the limit kind,
+            // whose bound is the figure the README lists.
+            Said::Refused(match limits().contains(reason.as_str()) {
+                true => Refused {
+                    kind: Kind::Limit,
+                    name: limit_named(reason)?,
+                    index: Some(index),
+                    count: None,
+                    bound: Some(limit_bound(reason, text.first() == Some(&b'-'))),
+                },
+                false => Refused {
+                    kind: Kind::Syntax,
+                    name: reason_named(format, reason)?,
+                    index: Some(index),
+                    count: None,
+                    bound: None,
+                },
+            })
         }
-        Answer::Constraint(constraint) => Said::Constraint(constraint_named(format, constraint)?),
+        Answer::Constraint(constraint, count) => Said::Refused(Refused {
+            kind: Kind::Constraint,
+            name: constraint_named(format, constraint)?,
+            index: None,
+            count: *count,
+            bound: Some(bound_by_rule(format, &case.options, constraint)?),
+        }),
         Answer::Options | Answer::Written(_) => return Err("states no answer to a read".into()),
     };
-    let accepted = matches!(expected, Said::Accepted(_));
 
     // The same text inside a larger one, read from a slice of it, as if it were all there is.
     // What stands before and after changes no answer, and an index counts from the slice. Each
@@ -927,36 +1564,42 @@ fn judge(case: &Case) -> Result<Asking, String> {
             said.push(("from_str", from_str(format, text)));
         }
     }
-    for (entry, said) in said {
-        let said = said_of(said);
-        if said != expected {
-            return Err(format!("{entry}: expected {expected:?}, answered {said:?}"));
+    for (entry, said) in &said {
+        if let Some(difference) = read_differs(&expected, &said_of(said)) {
+            return Err(format!("{entry}: {difference}"));
         }
     }
+    let mut asking = Asking::Asked;
     match (&case.answer, &expected) {
         (Answer::Accepted(stated, written), Said::Accepted(_)) => {
             let written = written.as_deref().ok_or("states no written text")?;
             let value = fmt
                 .ask(&text)?
                 .map_err(|error| format!("the read refuses an accepted text: {error:?}"))?;
-            accepted_asks(&fmt, &value, written, z_reading_of(&case.options)?)?;
+            if accepted_asks(case, &fmt, &value, written)? {
+                asking = Asking::OutOfBounds;
+            }
             if let Val::Seconds(seconds) = value {
                 date_time_asks(seconds, stated)?;
             }
-            if let Some(text) = units {
-                write_str_asks(&fmt, text, true)?;
-            }
         }
-        (Answer::Constraint(_), Said::Constraint(_)) => {
-            judge_constraint(format, &case.options, &fmt, &text)?;
+        (Answer::Constraint(..), Said::Refused(refused)) => {
+            judge_constraint(case, &fmt, &text, refused)?;
         }
         _ => {}
     }
-    // A text that is refused is refused by its write as given, with the read's error.
-    if let (Some(text), false) = (units, accepted) {
-        write_str_asks(&fmt, text, false)?;
+    // A text is written as given where it is read, and refused with the read's refusal where it
+    // is not.
+    if let Some(given) = units {
+        let wanted = match &expected {
+            Said::Accepted(_) => Wanted::Written(given.to_owned()),
+            Said::Refused(refused) => Wanted::Refused(refused.clone()),
+        };
+        if let Some(difference) = writes_differ(&wanted, &fmt.write_str(given)) {
+            return Err(format!("the write of the text as given: {difference}"));
+        }
     }
-    Ok(Asking::Asked)
+    Ok(asking)
 }
 
 /// The accepted answer as `shape` judges it: a count's `date_time` is asked by [`date_time_asks`].
@@ -1005,123 +1648,164 @@ fn date_time_asks(seconds: i64, stated: &Value) -> Result<(), String> {
     }
 }
 
-/// The questions that every accepted case asks of its value's write.
-fn accepted_asks(fmt: &Fmt, value: &Val, written: &str, z_reading: ZReading) -> Result<(), String> {
-    // The case's own format writes the value as the case states, but where a length judges the
-    // spelling: a text read under a `max_length` may spell a value that writes longer.
-    match fmt.write(value)? {
-        Ok(text) if text == written => {}
-        Ok(text) => return Err(format!("expected the text {written}, wrote {text}")),
-        Err(
-            Refusal::Span(SpanParserError::Length { count, .. })
-            | Refusal::DateTime(DateTimeParserError::Length { count, .. }),
-        ) => {
-            let held = fmt.ask(written.as_bytes())?;
-            if !is_length(&held) || usize::try_from(count) != Ok(written.len()) {
-                return Err(format!(
-                    "the write is refused for its length, {count}, and the text {written} is not"
-                ));
+/// The questions that every accepted case asks of the write of its value read: every write of the
+/// case's format writes `written`, and reads it back as the value; but where `written` breaks a
+/// bound on the spelling that the text read keeps, each refuses for that bound, and where the
+/// case sets the bound the format made without it writes `written`. A case of no option is
+/// written by `Display` too. Answers whether the case is a spelling out of bounds.
+fn accepted_asks(case: &Case, fmt: &Fmt, value: &Val, written: &str) -> Result<bool, String> {
+    let out_of_bounds = spelling_out_of_bounds(fmt, written);
+    let writer = match &out_of_bounds {
+        None => {
+            let wanted = Wanted::Written(written.to_owned());
+            if let Some(difference) = writes_differ(&wanted, &fmt.writes(value)?) {
+                return Err(difference);
+            }
+            Some(*fmt)
+        }
+        Some((refused, option)) => {
+            let wanted = Wanted::Refused(refused.clone());
+            if let Some(difference) = writes_differ(&wanted, &fmt.writes(value)?) {
+                return Err(format!("a spelling out of bounds: {difference}"));
+            }
+            // A bound that the case sets is lifted, and the format without it writes the text.
+            // One of the default has no figure to lift it to, and the refused write is all.
+            if case.options.contains_key(*option) {
+                let mut others = case.options.clone();
+                others.remove(*option);
+                let Made::Format(without) = make(&case.format, &others)? else {
+                    return Err(format!("the options but {option} make no format"));
+                };
+                let wanted = Wanted::Written(written.to_owned());
+                if let Some(difference) = writes_differ(&wanted, &without.writes(value)?) {
+                    return Err(format!("the format without {option}: {difference}"));
+                }
+                Some(without)
+            } else {
+                None
             }
         }
-        Err(error) => return Err(format!("the write of a value read refuses it: {error:?}")),
-    }
-    // The format of the greatest length writes it as the case states, every way.
-    let permissive = Fmt::permissive(value, z_reading);
-    match permissive.write(value)? {
-        Ok(text) if text == written => {}
-        other => return Err(format!("expected the text {written}, wrote {other:?}")),
-    }
-    // `Display` is the write of the default reading of `Z`.
-    let shown = value.to_string();
-    let standard = Fmt::permissive(value, ZReading::default())
-        .write(value)?
-        .map_err(|error| format!("the standard write refuses a value read: {error:?}"))?;
-    if shown != standard {
-        return Err(format!(
-            "Display wrote {shown}, and the standard write {standard}"
-        ));
-    }
-    // The text written reads as the same value, whatever the case's options, and is written the
-    // same.
-    let again = permissive
-        .ask(written.as_bytes())?
-        .map_err(|error| format!("the text written does not read: {error:?}"))?;
-    if again != *value {
-        return Err("the text written reads as another value".into());
-    }
-    Ok(())
-}
-
-/// Whether a read is refused for its length.
-fn is_length(read: &Read) -> bool {
-    matches!(
-        read,
-        Err(Refusal::Span(SpanParserError::Length { .. })
-            | Refusal::DateTime(DateTimeParserError::Length { .. }))
-    )
-}
-
-/// A write of the text as given: appended as it is where the read reads it, and refused with the
-/// read's error where it does not, with nothing appended.
-fn write_str_asks(fmt: &Fmt, text: &str, accepted: bool) -> Result<(), String> {
-    let read = fmt.ask(text.as_bytes())?;
-    let written = fmt.write_str(text)?;
-    match (read, written) {
-        (Ok(_), Ok(appended)) if accepted && appended == text => Ok(()),
-        (Err(read), Err(write)) if !accepted && read == write => Ok(()),
-        (read, write) => Err(format!(
-            "the write of the text as given answered {write:?}, and its read {read:?}"
-        )),
-    }
-}
-
-/// A value of a case that writes: made from its fields, written as the case says, by value and by
-/// its parts, through the format of the greatest bound, since a write is held to its format's
-/// bounds and the case states none.
-fn judge_value_written(
-    format: &str,
-    fields: &Map<String, Value>,
-    case: &Case,
-) -> Result<Asking, String> {
-    let Answer::Written(written) = &case.answer else {
-        return Err("is a value that the writer refuses, a capability the port lacks".into());
     };
-    // A write takes the reading of `Z` and no other option.
-    if case.options.keys().any(|name| name != "z_reading") {
-        return Err("is a value with options, which a write takes none of but `z_reading`".into());
+    // The text written reads back as the same value, through the format that wrote it.
+    if let Some(writer) = writer {
+        let again = writer
+            .ask(written.as_bytes())?
+            .map_err(|error| format!("the text written does not read: {error:?}"))?;
+        if again != *value {
+            return Err("the text written reads as another value".into());
+        }
     }
-    let z_reading = z_reading_of(&case.options)?;
+    plain_write_asks(case, value, written)?;
+    Ok(out_of_bounds.is_some())
+}
+
+/// `Display`, the plain write, of a case of no option: held to no option, it writes `written`.
+/// A count's `Display` is `i64`'s, the host's and not this library's, and is not asked.
+fn plain_write_asks(case: &Case, value: &Val, written: &str) -> Result<(), String> {
+    if !case.options.is_empty() || matches!(value, Val::Seconds(_)) {
+        return Ok(());
+    }
+    let shown = value.to_string();
+    if shown == written {
+        Ok(())
+    } else {
+        Err(format!("Display wrote {shown}, and the case {written}"))
+    }
+}
+
+/// The refusal that a write of a value whose text is `written` gives, where `written` breaks a
+/// bound on the spelling held by the format, and the option of that bound: a length, judged first,
+/// with the code points of `written` as its count, or a count's run of digits, for `DIGIT`.
+fn spelling_out_of_bounds(fmt: &Fmt, written: &str) -> Option<(Refused, &'static str)> {
+    let (min_length, max_length, max_digits) = match fmt {
+        Fmt::Duration(format) => (format.min_length(), format.max_length(), None),
+        Fmt::Period(format) => (format.min_length(), format.max_length(), None),
+        Fmt::EpochSeconds(format) => (
+            format.min_length(),
+            format.max_length(),
+            format.max_digits(),
+        ),
+        _ => return None,
+    };
+    let count = u64::try_from(written.chars().count()).expect("a count");
+    let length = |name: &'static str, bound: u64| {
+        let refused = Refused {
+            kind: Kind::Constraint,
+            name,
+            index: None,
+            count: Some(count),
+            bound: Some(Figure::Number(i128::from(bound))),
+        };
+        Some((refused, name))
+    };
+    if count < min_length {
+        return length("min_length", min_length);
+    }
+    if count > max_length {
+        return length("max_length", max_length);
+    }
+    let digits = u64::try_from(written.trim_start_matches('-').len()).expect("a count");
+    match max_digits {
+        Some(bound) if digits > bound => Some((
+            Refused {
+                kind: Kind::Syntax,
+                name: "DIGIT",
+                index: None,
+                count: None,
+                bound: None,
+            },
+            "max_digits",
+        )),
+        _ => None,
+    }
+}
+
+/// A value of a case that writes: made from its fields, and written through every write of the
+/// case's format, by value and by its parts, into a `String` and a `Vec<u8>`, and its checks.
+/// Each writes `written` and reads it back as the value, or each refuses as the case says.
+fn judge_value(case: &Case, fmt: &Fmt, fields: &Map<String, Value>) -> Result<Asking, String> {
+    let format = case.format.as_str();
     let value = make_value(format, fields)?;
-    let permissive = Fmt::permissive(&value, z_reading);
-    // A count is written by no format past the widest bounds a format may have. The writer of the
-    // integer held to no bound is the host's, `i64`'s `Display`, which writes the same text; the
-    // format of the widest bounds refuses the count for its bound.
-    if let Val::Seconds(seconds) = value {
-        if seconds.to_string() != *written {
-            return Err(format!(
-                "expected the text {written}, Display wrote {seconds}"
-            ));
-        }
-        if !(-999_999_999_999_999..=999_999_999_999_999).contains(&seconds) {
-            return match permissive.write(&value)? {
-                Err(Refusal::DateTime(DateTimeParserError::Bound { .. })) => Ok(Asking::Asked),
-                other => Err(format!(
-                    "a count past the widest bounds is written: {other:?}"
-                )),
+    let wanted = match &case.answer {
+        Answer::Written(written) => Wanted::Written(written.clone()),
+        Answer::Reason(reason, _) => {
+            // A writer's reason is given with the refusal of a value that cannot be written; a
+            // reason of a read, with the read's kind of refusal; and no index is compared.
+            let (kind, name) = match WRITER_REASONS.iter().find(|known| **known == reason) {
+                Some(known) => (Kind::Unwritable, *known),
+                None if limits().contains(reason.as_str()) => (Kind::Limit, limit_named(reason)?),
+                None => (Kind::Syntax, reason_named(format, reason)?),
             };
+            Wanted::Refused(Refused {
+                kind,
+                name,
+                index: None,
+                count: None,
+                bound: None,
+            })
         }
+        Answer::Constraint(constraint, count) => Wanted::Refused(Refused {
+            kind: Kind::Constraint,
+            name: constraint_named(format, constraint)?,
+            index: None,
+            count: *count,
+            bound: Some(bound_by_rule(format, &case.options, constraint)?),
+        }),
+        _ => return Err("states no answer to a write".into()),
+    };
+    if let Some(difference) = writes_differ(&wanted, &fmt.writes(&value)?) {
+        return Err(difference);
     }
-    match permissive.write(&value)? {
-        Ok(text) if text == *written => {}
-        other => return Err(format!("expected the text {written}, wrote {other:?}")),
-    }
-    let again = permissive
-        .ask(written.as_bytes())?
-        .map_err(|error| format!("the text written does not read: {error:?}"))?;
-    // A value made from fields as the library holds them is one a read gives, the mark of the
-    // unknown offset among them, since it is read under the reading that wrote it.
-    if again != value {
-        return Err("the text written reads as another value".into());
+    if let Answer::Written(written) = &case.answer {
+        // A value made from fields as the library holds them is one a read gives, the mark of the
+        // unknown offset among them, since it is read under the reading that wrote it.
+        let again = fmt
+            .ask(written.as_bytes())?
+            .map_err(|error| format!("the text written does not read: {error:?}"))?;
+        if again != value {
+            return Err("the text written reads as another value".into());
+        }
+        plain_write_asks(case, &value, written)?;
     }
     Ok(Asking::Asked)
 }
@@ -1202,38 +1886,28 @@ fn z_reading_of(options: &Map<String, Value>) -> Result<ZReading, String> {
     }
 }
 
-/// What a format refuses to read, it refuses to write, with the same error: the text is read with
-/// the options on the text alone, and its value written by a format of the case's options on the
-/// value and the greatest length, whose refusal is the case's read's. A constraint on the text,
-/// `min_length` or `max_length`, is of no value.
-fn judge_constraint(
-    format: &str,
-    options: &Map<String, Value>,
-    fmt: &Fmt,
-    text: &[u8],
-) -> Result<(), String> {
-    let read = fmt.ask(text)?;
-    if is_length(&read) {
+/// What a format refuses to read, it refuses to write: the text is read again under the case's
+/// options on the text alone, and its value written through every write of the case's format,
+/// which refuses for the case's constraint, or for a length that the case sets and that the text
+/// the write would write breaks, whose count is not compared. A constraint on the text,
+/// `min_length` or `max_length`, is of no value, and asks no write.
+fn judge_constraint(case: &Case, fmt: &Fmt, text: &[u8], refused: &Refused) -> Result<(), String> {
+    let format = case.format.as_str();
+    if matches!(refused.name, "min_length" | "max_length") {
         return Ok(());
     }
-    let keep = |on_the_text: bool| -> Map<String, Value> {
-        options
-            .iter()
-            .filter(|(option, _)| {
-                let of_the_text = matches!(
-                    option.as_str(),
-                    "min_length"
-                        | "max_length"
-                        | "z_reading"
-                        | "allow_leading_zeros"
-                        | "max_digits"
-                );
-                of_the_text == on_the_text || option.as_str() == "z_reading"
-            })
-            .map(|(option, value)| (option.clone(), value.clone()))
-            .collect()
-    };
-    let mut on_the_text = keep(true);
+    let on_the_text: Map<String, Value> = case
+        .options
+        .iter()
+        .filter(|(option, _)| {
+            matches!(
+                option.as_str(),
+                "min_length" | "max_length" | "z_reading" | "allow_leading_zeros" | "max_digits"
+            )
+        })
+        .map(|(option, value)| (option.clone(), value.clone()))
+        .collect();
+    let mut on_the_text = on_the_text;
     if format == "epoch-seconds" {
         // A count is read again under the widest bounds, since the default range would refuse it
         // again; one past them is given by no read, and no judgement is asked.
@@ -1254,18 +1928,30 @@ fn judge_constraint(
             ));
         }
     };
-    let mut on_the_value = keep(false);
-    if matches!(format, "duration" | "period" | "epoch-seconds") {
-        on_the_value.insert("max_length".into(), json!(512));
-    }
-    let Made::Format(writer) = make(format, &on_the_value)? else {
-        return Err("the options on the value make no format".into());
+    let writes = fmt.writes(&value)?;
+    let mut wanted = Refused {
+        index: None,
+        ..refused.clone()
     };
-    match (writer.write(&value)?, read) {
-        (Err(write), Err(read)) if write == read => Ok(()),
-        (write, read) => Err(format!(
-            "the write of the value answered {write:?}, and the read of its text {read:?}"
-        )),
+    // The text a write chooses may break a length that the case sets where the text read did
+    // not: the write is refused for that length, judged first, and the case states no count.
+    if let Some((_, Err(answered), _)) = writes.answers.first() {
+        if answered.kind == Kind::Constraint
+            && matches!(answered.name, "min_length" | "max_length")
+            && case.options.contains_key(answered.name)
+        {
+            wanted = Refused {
+                kind: Kind::Constraint,
+                name: answered.name,
+                index: None,
+                count: None,
+                bound: Some(bound_by_rule(format, &case.options, answered.name)?),
+            };
+        }
+    }
+    match writes_differ(&Wanted::Refused(wanted), &writes) {
+        Some(difference) => Err(format!("the value read again: {difference}")),
+        None => Ok(()),
     }
 }
 
@@ -1383,7 +2069,7 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
 /// The bound that a text states, read with the greatest `max_length` since a bound is of the
 /// format and no text of a length.
 fn bound(format: &str, text: &str) -> Result<Val, String> {
-    let permissive = match format {
+    let reader = match format {
         "date" => Fmt::Date(DateFormat::STANDARD),
         "time" => Fmt::Time(TimeFormat::STANDARD),
         "date-time" => Fmt::DateTime(DateTimeFormat::STANDARD),
@@ -1400,7 +2086,7 @@ fn bound(format: &str, text: &str) -> Result<Val, String> {
                 .map_err(|e| e.to_string())?,
         ),
     };
-    permissive
+    reader
         .ask(text.as_bytes())?
         .map_err(|error| format!("the bound {text} does not read: {error:?}"))
 }
@@ -1555,46 +2241,6 @@ impl Fmt {
         built.map_err(|error| error.to_string())
     }
 
-    /// A format that admits the text of any value that it can write, for the text written to be
-    /// read back: of the reading of `Z` given and the greatest length.
-    fn permissive(value: &Val, z_reading: ZReading) -> Fmt {
-        match value {
-            Val::Date(_) => Fmt::Date(DateFormat::STANDARD),
-            Val::Time(_) => Fmt::Time(
-                TimeFormat::builder()
-                    .z_reading(z_reading)
-                    .build()
-                    .expect("a format of one option"),
-            ),
-            Val::DateTime(_) => Fmt::DateTime(
-                DateTimeFormat::builder()
-                    .z_reading(z_reading)
-                    .build()
-                    .expect("a format of one option"),
-            ),
-            Val::Duration(_) => Fmt::Duration(
-                DurationFormat::builder()
-                    .max_length(512)
-                    .build()
-                    .expect("a format of one option"),
-            ),
-            Val::Period(_) => Fmt::Period(
-                PeriodFormat::builder()
-                    .max_length(512)
-                    .build()
-                    .expect("a format of one option"),
-            ),
-            Val::Seconds(_) => Fmt::EpochSeconds(
-                EpochSecondsFormat::builder()
-                    .max_length(512)
-                    .min(-999_999_999_999_999)
-                    .max(999_999_999_999_999)
-                    .build()
-                    .expect("a format of the widest bounds"),
-            ),
-        }
-    }
-
     /// Every read of the format, held to agree: `read`, `try_read`, `read_str`, `try_read_str`,
     /// `read_value`, `try_read_value`, the narrower read of a duration and a period and its quiet
     /// form, and `is_valid`. The answer is `read`'s; a disagreement is the failure.
@@ -1704,119 +2350,124 @@ impl Fmt {
         Ok(read)
     }
 
-    /// The write of a value, by value and by its parts, into a `String` and a `Vec<u8>` that each
-    /// hold a text already, held to agree with each other and with `is_writable` and
-    /// `is_writable_parts`. A refused write appends nothing.
-    fn write(&self, value: &Val) -> Result<Result<String, Refusal>, String> {
-        let mut answers: Vec<(Result<(), Refusal>, String)> = Vec::new();
-        let mut checks = Vec::new();
+    /// Every write of a value, by value and by its parts, into a `String` and a `Vec<u8>` that each
+    /// hold [`BEFORE`] already, and `is_writable` and `is_writable_parts`.
+    fn writes(&self, value: &Val) -> Result<Writes, String> {
+        let mut writes = Writes::default();
         macro_rules! into_both {
-            ($write:expr) => {{
-                let mut text = String::from("before ");
-                let answer = $write(&mut text).map_err(Refusal::from);
-                answers.push((answer, text));
-                let mut octets = b"before ".to_vec();
-                let answer = $write(&mut octets).map_err(Refusal::from);
-                answers.push((answer, String::from_utf8(octets).expect("UTF-8")));
+            ($entry:literal, $write:expr) => {{
+                let mut text = String::from(BEFORE);
+                let answer = $write(&mut text).map_err(|e| refused_of(&Refusal::from(e)));
+                writes
+                    .answers
+                    .push((concat!($entry, " into text"), answer, text));
+                let mut octets = BEFORE.as_bytes().to_vec();
+                let answer = $write(&mut octets).map_err(|e| refused_of(&Refusal::from(e)));
+                let octets = String::from_utf8(octets).expect("UTF-8");
+                writes
+                    .answers
+                    .push((concat!($entry, " into octets"), answer, octets));
             }};
         }
         match (*self, *value) {
             (Fmt::Date(format), Val::Date(date)) => {
-                into_both!(|sink| format.write(sink, date));
-                into_both!(|sink| format.write_parts(sink, date.year(), date.month(), date.day()));
-                checks.push(format.is_writable(date));
-                checks.push(format.is_writable_parts(date.year(), date.month(), date.day()));
+                let (y, m, d) = (date.year(), date.month(), date.day());
+                into_both!("write", |sink| format.write(sink, date));
+                into_both!("write_parts", |sink| format.write_parts(sink, y, m, d));
+                writes
+                    .checks
+                    .push(("is_writable", format.is_writable(date)));
+                let check = format.is_writable_parts(y, m, d);
+                writes.checks.push(("is_writable_parts", check));
             }
             (Fmt::Time(format), Val::Time(time)) => {
                 let (h, m, s, n, o, u) = time_parts(time);
-                into_both!(|sink| format.write(sink, time));
-                into_both!(|sink| format.write_parts(sink, h, m, s, n, o, u));
-                checks.push(format.is_writable(time));
-                checks.push(format.is_writable_parts(h, m, s, n, o, u));
+                into_both!("write", |sink| format.write(sink, time));
+                into_both!("write_parts", |sink| format
+                    .write_parts(sink, h, m, s, n, o, u));
+                writes
+                    .checks
+                    .push(("is_writable", format.is_writable(time)));
+                let check = format.is_writable_parts(h, m, s, n, o, u);
+                writes.checks.push(("is_writable_parts", check));
             }
             (Fmt::DateTime(format), Val::DateTime(date_time)) => {
                 let date = date_time.date();
                 let (y, mo, d) = (date.year(), date.month(), date.day());
                 let (h, mi, s, n, o, u) = time_parts(date_time.time());
-                into_both!(|sink| format.write(sink, date_time));
-                into_both!(|sink| format.write_parts(sink, y, mo, d, h, mi, s, n, o, u));
-                checks.push(format.is_writable(date_time));
-                checks.push(format.is_writable_parts(y, mo, d, h, mi, s, n, o, u));
+                into_both!("write", |sink| format.write(sink, date_time));
+                into_both!("write_parts", |sink| format
+                    .write_parts(sink, y, mo, d, h, mi, s, n, o, u));
+                writes
+                    .checks
+                    .push(("is_writable", format.is_writable(date_time)));
+                let check = format.is_writable_parts(y, mo, d, h, mi, s, n, o, u);
+                writes.checks.push(("is_writable_parts", check));
             }
             (Fmt::Duration(format), Val::Duration(duration)) => {
-                into_both!(|sink| format.write(sink, duration));
-                into_both!(|sink| format.write_parts(sink, duration.nanoseconds()));
-                checks.push(format.is_writable(duration));
-                checks.push(format.is_writable_parts(duration.nanoseconds()));
+                let nanoseconds = duration.nanoseconds();
+                into_both!("write", |sink| format.write(sink, duration));
+                into_both!("write_parts", |sink| format.write_parts(sink, nanoseconds));
+                writes
+                    .checks
+                    .push(("is_writable", format.is_writable(duration)));
+                let check = format.is_writable_parts(nanoseconds);
+                writes.checks.push(("is_writable_parts", check));
             }
             (Fmt::Period(format), Val::Period(period)) => {
-                into_both!(|sink| format.write(sink, period));
-                into_both!(|sink| format.write_parts(sink, period.months()));
-                checks.push(format.is_writable(period));
-                checks.push(format.is_writable_parts(period.months()));
+                let months = period.months();
+                into_both!("write", |sink| format.write(sink, period));
+                into_both!("write_parts", |sink| format.write_parts(sink, months));
+                writes
+                    .checks
+                    .push(("is_writable", format.is_writable(period)));
+                let check = format.is_writable_parts(months);
+                writes.checks.push(("is_writable_parts", check));
             }
             // A count's parts are the count: its one write is of the `i64`.
             (Fmt::EpochSeconds(format), Val::Seconds(seconds)) => {
-                into_both!(|sink| format.write(sink, seconds));
-                checks.push(format.is_writable(seconds));
+                into_both!("write", |sink| format.write(sink, seconds));
+                writes
+                    .checks
+                    .push(("is_writable", format.is_writable(seconds)));
             }
             _ => return Err("a value of another type".into()),
         }
-        let (first, text) = &answers[0];
-        for (answer, other) in &answers {
-            if answer != first || other != text {
-                return Err(format!("the writes disagree: {answers:?}"));
-            }
-        }
-        if checks.iter().any(|check| *check != first.is_ok()) {
-            return Err(format!(
-                "a check of the write disagrees with it: {checks:?}"
-            ));
-        }
-        let appended = text.strip_prefix("before ").expect("the text held before");
-        Ok(match first {
-            Ok(()) => Ok(appended.to_owned()),
-            Err(_) if !appended.is_empty() => {
-                return Err(format!("a refused write appended {appended}"));
-            }
-            Err(error) => Err(error.clone()),
-        })
+        Ok(writes)
     }
 
-    /// The write of a text as given, into a `String` and a `Vec<u8>`, held to agree with each other
-    /// and with `is_writable_str`.
-    fn write_str(&self, text: &str) -> Result<Result<String, Refusal>, String> {
+    /// The write of a text as given, into a `String` and a `Vec<u8>` that each hold [`BEFORE`]
+    /// already, and `is_writable_str`.
+    fn write_str(&self, text: &str) -> Writes {
+        let mut writes = Writes::default();
         macro_rules! both {
             ($format:expr) => {{
                 let format = $format;
-                let mut sink = String::from("before ");
-                let answer = format.write_str(&mut sink, text).map_err(Refusal::from);
-                let mut octets = b"before ".to_vec();
-                let octet_answer = format.write_str(&mut octets, text).map_err(Refusal::from);
-                if answer != octet_answer || sink.as_bytes() != octets {
-                    return Err("write_str into text and into octets disagree".into());
-                }
-                if format.is_writable_str(text) != answer.is_ok() {
-                    return Err("is_writable_str disagrees with write_str".into());
-                }
-                let appended = sink.strip_prefix("before ").expect("the text held before");
-                match answer {
-                    Ok(()) => Ok(appended.to_owned()),
-                    Err(_) if !appended.is_empty() => {
-                        return Err(format!("a refused write appended {appended}"));
-                    }
-                    Err(error) => Err(error),
-                }
+                let mut sink = String::from(BEFORE);
+                let answer = format.write_str(&mut sink, text);
+                let answer = answer.map_err(|e| refused_of(&Refusal::from(e)));
+                writes.answers.push(("write_str into text", answer, sink));
+                let mut octets = BEFORE.as_bytes().to_vec();
+                let answer = format.write_str(&mut octets, text);
+                let answer = answer.map_err(|e| refused_of(&Refusal::from(e)));
+                let octets = String::from_utf8(octets).expect("UTF-8");
+                writes
+                    .answers
+                    .push(("write_str into octets", answer, octets));
+                writes
+                    .checks
+                    .push(("is_writable_str", format.is_writable_str(text)));
             }};
         }
-        Ok(match *self {
+        match *self {
             Fmt::Date(format) => both!(format),
             Fmt::Time(format) => both!(format),
             Fmt::DateTime(format) => both!(format),
             Fmt::Duration(format) => both!(format),
             Fmt::Period(format) => both!(format),
             Fmt::EpochSeconds(format) => both!(format),
-        })
+        }
+        writes
     }
 }
 
@@ -1841,31 +2492,285 @@ fn from_str(format: &str, text: &str) -> Read {
     })
 }
 
-fn said_of(answer: Read) -> Said {
+/// The writer's reasons that the README lists: a write gives each with the refusal of a value it
+/// cannot write, `Unwritable`.
+const WRITER_REASONS: [&str; 4] = ["FRACTION", "MAGNITUDE", "MONTHS_RANGE", "YEAR"];
+
+/// The format of the widest bounds of a count, which reads and writes every count a format can.
+fn widest() -> EpochSecondsFormat {
+    EpochSecondsFormat::builder()
+        .max_length(512)
+        .min(-999_999_999_999_999)
+        .max(999_999_999_999_999)
+        .build()
+        .expect("a format of the widest bounds")
+}
+
+/// What a write is to answer: a text, or a refusal.
+#[derive(Debug)]
+enum Wanted {
+    Written(String),
+    Refused(Refused),
+}
+
+/// What sinks held before a write, so that what a write appended is told from it.
+const BEFORE: &str = "before ";
+
+/// What each write of a value or a text answered, with the sink after it, which held [`BEFORE`];
+/// and what each check of the write answered.
+#[derive(Debug, Default)]
+struct Writes {
+    answers: Vec<(&'static str, Result<(), Refused>, String)>,
+    checks: Vec<(&'static str, bool)>,
+}
+
+/// Where a refusal answered differs from the one expected, each part compared alone: its kind, its
+/// reason or constraint, its index where one is expected, its count where one is expected, and its
+/// bound.
+fn refusal_differs(expected: &Refused, answered: &Refused) -> Option<String> {
+    let what = format!("refused {answered:?}, where the case refuses {expected:?}");
+    if answered.kind != expected.kind {
+        return Some(format!("the kind: {what}"));
+    }
+    if answered.name != expected.name {
+        return Some(format!("the reason or constraint: {what}"));
+    }
+    if expected.index.is_some() && answered.index != expected.index {
+        return Some(format!("the index: {what}"));
+    }
+    if expected.count.is_some() && answered.count != expected.count {
+        return Some(format!("the count: {what}"));
+    }
+    if answered.bound != expected.bound {
+        return Some(format!("the bound: {what}"));
+    }
+    None
+}
+
+/// Where a read's answer differs from the case's: the verdict, the value read, or the refusal.
+fn read_differs(expected: &Said, answered: &Said) -> Option<String> {
+    match (expected, answered) {
+        (Said::Accepted(expected), Said::Accepted(answered)) => (answered != expected)
+            .then(|| format!("the value read: {answered:?}, where the case reads {expected:?}")),
+        (Said::Refused(expected), Said::Refused(answered)) => refusal_differs(expected, answered),
+        (Said::Accepted(expected), Said::Refused(answered)) => Some(format!(
+            "the verdict: refused {answered:?}, where the case reads {expected:?}"
+        )),
+        (Said::Refused(expected), Said::Accepted(answered)) => Some(format!(
+            "the verdict: read {answered:?}, where the case refuses {expected:?}"
+        )),
+    }
+}
+
+/// Where the writes differ from what is wanted: the verdict, the text written, the refusal, a
+/// refused write that appended to its sink, and the check of a write.
+fn writes_differ(wanted: &Wanted, writes: &Writes) -> Option<String> {
+    for (entry, answer, sink) in &writes.answers {
+        let Some(appended) = sink.strip_prefix(BEFORE) else {
+            return Some(format!("{entry} changed what its sink held: {sink}"));
+        };
+        match (wanted, answer) {
+            (Wanted::Written(text), Ok(())) if appended == text => {}
+            (Wanted::Written(text), Ok(())) => {
+                return Some(format!(
+                    "the text written: {entry} wrote {appended}, not {text}"
+                ));
+            }
+            (Wanted::Written(text), Err(answered)) => {
+                return Some(format!(
+                    "the verdict: {entry} refused {answered:?}, where the case writes {text}"
+                ));
+            }
+            (Wanted::Refused(expected), Ok(())) => {
+                return Some(format!(
+                    "the verdict: {entry} wrote {appended}, where the case refuses {expected:?}"
+                ));
+            }
+            (Wanted::Refused(expected), Err(answered)) => {
+                if !appended.is_empty() {
+                    return Some(format!("{entry} refused, and appended {appended}"));
+                }
+                if let Some(difference) = refusal_differs(expected, answered) {
+                    return Some(format!("{entry}: {difference}"));
+                }
+            }
+        }
+    }
+    let written = matches!(wanted, Wanted::Written(_));
+    for (entry, check) in &writes.checks {
+        if *check != written {
+            return Some(format!(
+                "the check of a write: {entry} answered {check}, where the case {}",
+                if written { "writes" } else { "refuses" }
+            ));
+        }
+    }
+    None
+}
+
+/// The bound that a refusal for an option carries, by the contract's rule: a length's is the
+/// option as the case sets it, or its default; a bound on the value is the option as the case sets
+/// it, or a count's default range where no bound of the side is set; `fraction_digits` is the
+/// option.
+fn bound_by_rule(
+    format: &str,
+    options: &Map<String, Value>,
+    constraint: &str,
+) -> Result<Figure, String> {
+    let figure = |name: &str| options.get(name).and_then(Value::as_i64).map(i128::from);
+    Ok(match constraint {
+        "min_length" => Figure::Number(figure("min_length").unwrap_or(0)),
+        "max_length" => Figure::Number(figure("max_length").unwrap_or(64)),
+        "fraction_digits" => {
+            Figure::Number(figure("fraction_digits").ok_or("states no fraction_digits")?)
+        }
+        bound if format == "epoch-seconds" => Figure::Number(match (bound, figure(bound)) {
+            (_, Some(set)) => set,
+            ("min", None) => -62_167_219_200,
+            ("max", None) => 253_402_300_799,
+            _ => return Err(format!("is refused for {bound}, which it does not set")),
+        }),
+        bound => match options.get(bound) {
+            Some(Value::String(text)) => Figure::Value(self::bound(format, text)?),
+            _ => return Err(format!("is refused for {bound}, which it does not set")),
+        },
+    })
+}
+
+/// The figure of a limit that the README lists. A period's months pass one end of a signed 32-bit
+/// count or the other, and the bound is the end passed.
+fn limit_bound(name: &str, negative: bool) -> Figure {
+    Figure::Number(match (name, negative) {
+        ("FRACTION_LENGTH", _) => 9,
+        ("MONTHS_RANGE", true) => i128::from(i32::MIN),
+        ("MONTHS_RANGE", false) => i128::from(i32::MAX),
+        _ => i128::from(i64::MAX),
+    })
+}
+
+/// A read's answer in the suite's terms.
+fn said_of(answer: &Read) -> Said {
     match answer {
         Ok(value) => Said::Accepted(value.fields()),
-        Err(Refusal::DateTime(DateTimeParserError::Syntax { reason, index, .. })) => {
-            Said::Reason(date_time_reason(reason), index)
+        Err(refusal) => Said::Refused(refused_of(refusal)),
+    }
+}
+
+/// A refusal of the library in the suite's terms, of every kind that a read or a write gives.
+fn refused_of(refusal: &Refusal) -> Refused {
+    let refused = |kind, name, index, count, bound| Refused {
+        kind,
+        name,
+        index,
+        count,
+        bound,
+    };
+    let number = |figure: u64| Some(Figure::Number(i128::from(figure)));
+    match *refusal {
+        Refusal::DateTime(DateTimeParserError::Syntax { reason, index, .. }) => refused(
+            Kind::Syntax,
+            date_time_reason(reason),
+            Some(index),
+            None,
+            None,
+        ),
+        Refusal::Span(SpanParserError::Syntax { reason, index, .. }) => {
+            refused(Kind::Syntax, span_reason(reason), Some(index), None, None)
         }
-        Err(Refusal::Span(SpanParserError::Syntax { reason, index, .. })) => {
-            Said::Reason(span_reason(reason), index)
+        Refusal::DateTime(DateTimeParserError::Limit {
+            limit,
+            bound,
+            index,
+            ..
+        })
+        | Refusal::Span(SpanParserError::Limit {
+            limit,
+            bound,
+            index,
+            ..
+        }) => refused(
+            Kind::Limit,
+            limit_name(limit),
+            Some(index),
+            None,
+            Some(Figure::Number(i128::from(bound))),
+        ),
+        Refusal::DateTime(DateTimeParserError::Length {
+            constraint,
+            count,
+            bound,
+            ..
+        })
+        | Refusal::Span(SpanParserError::Length {
+            constraint,
+            count,
+            bound,
+            ..
+        }) => refused(
+            Kind::Constraint,
+            constraint_name(constraint),
+            None,
+            Some(count),
+            number(bound),
+        ),
+        Refusal::DateTime(DateTimeParserError::Bound {
+            constraint, bound, ..
+        }) => {
+            let figure = match bound {
+                DateTimeBound::Date(date) => Figure::Value(Val::Date(date)),
+                DateTimeBound::Time(time) => Figure::Value(Val::Time(time)),
+                DateTimeBound::DateTime(date_time) => Figure::Value(Val::DateTime(date_time)),
+                DateTimeBound::EpochSeconds(seconds) => Figure::Number(i128::from(seconds)),
+                other => panic!("{other:?} is no bound this reader knows"),
+            };
+            refused(
+                Kind::Constraint,
+                constraint_name(constraint),
+                None,
+                None,
+                Some(figure),
+            )
         }
-        Err(Refusal::DateTime(DateTimeParserError::Limit { limit, index, .. }))
-        | Err(Refusal::Span(SpanParserError::Limit { limit, index, .. })) => {
-            Said::Limit(limit_name(limit), index)
+        Refusal::Span(SpanParserError::Bound {
+            constraint, bound, ..
+        }) => {
+            let figure = match bound {
+                SpanBound::Duration(duration) => Figure::Value(Val::Duration(duration)),
+                SpanBound::Period(period) => Figure::Value(Val::Period(period)),
+                other => panic!("{other:?} is no bound this reader knows"),
+            };
+            refused(
+                Kind::Constraint,
+                constraint_name(constraint),
+                None,
+                None,
+                Some(figure),
+            )
         }
-        Err(Refusal::DateTime(DateTimeParserError::Bound { constraint, .. }))
-        | Err(Refusal::DateTime(DateTimeParserError::Length { constraint, .. }))
-        | Err(Refusal::Span(SpanParserError::Bound { constraint, .. }))
-        | Err(Refusal::Span(SpanParserError::Length { constraint, .. })) => {
-            Said::Constraint(constraint_name(constraint))
+        Refusal::DateTime(DateTimeParserError::FractionDigits { bound, .. })
+        | Refusal::Span(SpanParserError::FractionDigits { bound, .. }) => refused(
+            Kind::Constraint,
+            "fraction_digits",
+            None,
+            None,
+            number(bound),
+        ),
+        Refusal::DateTime(DateTimeParserError::Unwritable { reason, .. })
+        | Refusal::Span(SpanParserError::Unwritable { reason, .. }) => {
+            refused(Kind::Unwritable, range_name(reason), None, None, None)
         }
-        Err(Refusal::DateTime(DateTimeParserError::FractionDigits { .. }))
-        | Err(Refusal::Span(SpanParserError::FractionDigits { .. })) => {
-            Said::Constraint("fraction_digits")
-        }
-        Err(Refusal::DateTime(other)) => panic!("{other:?} is no refusal of a read"),
-        Err(Refusal::Span(other)) => panic!("{other:?} is no refusal of a read"),
+        Refusal::DateTime(other) => panic!("{other:?} is no refusal this reader knows"),
+        Refusal::Span(other) => panic!("{other:?} is no refusal this reader knows"),
+    }
+}
+
+/// A writer's reason by the part that makes no value: a year past 9999 is `YEAR`, and a duration
+/// past the library's range `MAGNITUDE`. Another part is no reason of the suite.
+fn range_name(reason: RangeError) -> &'static str {
+    match reason {
+        RangeError::Year => "YEAR",
+        RangeError::Magnitude => "MAGNITUDE",
+        _ => "a part that makes no value",
     }
 }
 

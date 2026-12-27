@@ -62,10 +62,12 @@ The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving i
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
 `LTR8_HUB_DATETIME` names another checkout of the hub, so that the port is tested on a change to the
 suite before the pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it
-three times, and fails unless the reader fails and names each one: the hub's four
-(`conformance/tools/ltr8cases.py plant`), one wrong answer of each member the reader compares, in
-each field of each value (`scripts/plant-answers.py`), and a fault of layout in two files. The
-reader's own tests are in `tests/hub/main.rs`.
+four times, and fails unless the reader fails and names each one: the hub's seven
+(`conformance/tools/ltr8cases.py plant --kind answer`), one wrong answer of each member the reader
+compares, in each field of each value, a count, a value written under options and refused
+(`scripts/plant-answers.py`), the hub's faults of version 3's parts (`plant --kind write`), and a
+fault of layout in two files. The reader's own tests are in `tests/hub/main.rs`: each comparison it
+makes fails a wrong answer put in place of the port's.
 **Time is measured, and one test alone holds a clock** (a text of 1 GiB is refused in under 5 ms).
 `cargo build --release --example measure`, then `measure <what>`; the names are in the example. The
 README's figures are from it, and the dearest text is the duration of 512 octets led by zeros. Run
@@ -143,25 +145,32 @@ major version is the project's, released in every port together under the hub's
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 27 of `lone_surrogates`, the 14 of the
-  writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`, and the 15 of `FRACTION`**, which the port
-  declares it lacks: no `str` of Rust's holds a lone surrogate, no value of this library has a year
-  past 9999, a duration past its range or a period past it, and a count of seconds is an `i64`,
-  which holds no fraction. The 511 of `octets` are counted, and those of the six formats run, since
-  a read takes bytes that are no UTF-8, and so are the 360 of `max_digits` (`tests/hub`). The
-  counts are asserted by family, by format and in all, and so is the README's table of
-  capabilities. The 10 cases that state an option below 0 run as refusals of the options, since a
-  `u64` cannot hold one (`the_port_answers_every_case`). A count is converted to its date-time
-  where a case states one (`date_time_asks`), and a value past the widest bounds is written by
-  `i64`'s `Display` and refused by the format of the widest bounds (`judge_value_written`). Each
-  case is asked of every read of its format, which are held to agree, and of every write: an
-  accepted value is written by value and by parts into a `String` and a `Vec<u8>`, read back, and
-  its text written as given; a refused text's write as given is refused with the read's error; and
-  a refusal of an option is the write's refusal of the value too (`judge`, `Fmt::ask`,
-  `Fmt::write`). A case of an option that the reader does not know fails
-  (`a_case_of_an_option_not_known_fails`), a wrong answer is found (`a_wrong_answer_fails`,
-  `scripts/test-planted.sh`), an index past the end of its text is a fault of the suite
-  (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
+- **Every case of the hub's suite, of version 3 of the case format, runs and passes, but the 27 of
+  `lone_surrogates`, the 19 of the writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`, and the 17 of
+  `FRACTION`**, which the port declares it lacks: no `str` of Rust's holds a lone surrogate, no
+  value of this library has a year past 9999, a duration past its range or a period past it, and a
+  count of seconds is an `i64`, which holds no fraction. It declares none of `write_options`,
+  `write_reasons` and `count`: a write takes every option, and its refusal carries its reason or
+  constraint and a length's count. The 511 of `octets` are counted, and those of the six formats
+  run, since a read takes bytes that are no UTF-8, and so are the 368 of `max_digits`
+  (`tests/hub`). The counts are asserted by family, by format and in all, and so are the README's
+  table of capabilities and its writer's reasons. The 10 cases that state an option below 0 run as
+  refusals of the options, since a `u64` cannot hold one, and the 14 spellings out of bounds are
+  each refused for the bound their `written` breaks (`the_port_answers_every_case`). A count is
+  converted to its date-time where a case states one (`date_time_asks`). Each case is asked of
+  every read of its format, which are held to agree, and of every write of its format: a value read
+  or stated is written by value and by parts into a `String` and a `Vec<u8>`, and checked, each
+  writing `written` and reading it back or refusing as the case says, its kind, reason or
+  constraint, count and bound compared, with nothing appended; a text is written as given or
+  refused with the read's refusal; and the value of a text refused for a constraint on the value is
+  read again and refused by every write (`judge`, `accepted_asks`, `judge_value`,
+  `judge_constraint`, `Fmt::ask`, `Fmt::writes`). Each comparison fails a wrong answer put in place
+  of the port's (`each_comparison_of_a_read_fails_a_wrong_answer_in_place_of_the_ports`,
+  `each_comparison_of_a_write_fails_a_wrong_answer_in_place_of_the_ports`). A case of an option
+  that the reader does not know fails (`a_case_of_an_option_not_known_fails`), a wrong answer is
+  found (`a_wrong_answer_fails`, `scripts/test-planted.sh`), an index past the end of its text is a
+  fault of the suite (`an_index_past_the_end_of_its_text_is_a_fault`), and so is a count or an index
+  out of its place (`a_count_or_an_index_out_of_its_place_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
 - **The length is judged first, in code points**, and from the length of the text in octets alone

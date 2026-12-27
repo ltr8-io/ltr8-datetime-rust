@@ -65,9 +65,11 @@ Changed:
   "the value is before min, 2026-01-01".
 - `read` of a text refused for its length counts the text's code points, for the error's count;
   `try_read` and `is_valid` count none.
-- The suite is read at ltr8-io/ltr8-datetime's `53db188`, of 6,815 cases in 33 files, and 6,759
+- The suite is read at ltr8-io/ltr8-datetime's `5f330a7`, written to version 3 of the case format,
+  which states writes under options and their refusals: 6,932 cases in 34 files, of which 6,869
   are run. The port declares `FRACTION` lacking, the write of an instant with a fraction of a
-  second, since a count is an `i64`, and skips its 15 cases.
+  second, since a count is an `i64`, and skips its 17 cases; the 63 skipped are those and
+  `lone_surrogates` 27, `YEAR` 11, `MAGNITUDE` 5 and `MONTHS_RANGE` 3.
 
 ## 1.0.0 - 2026-12-17
 
