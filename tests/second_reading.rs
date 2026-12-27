@@ -8,7 +8,8 @@
 mod random;
 
 use ltr8_datetime::{
-    Date, DateTimeParserError, DateTimeReason, Duration, OffsetDateTime, OffsetTime, Period,
+    Date, DateFormat, DateTimeParserError, DateTimeReason, Duration, DurationFormat,
+    OffsetDateTime, OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat, Period, PeriodFormat,
     SpanParserError, SpanReason,
 };
 use random::Random;
@@ -785,7 +786,7 @@ fn time_line_of(time: &OffsetTime) -> String {
 }
 
 fn library_date(text: &[u8]) -> Reading {
-    match Date::parse(text) {
+    match DateFormat::STANDARD.read(text) {
         Ok(date) => Reading::Accepted(
             format!("{} {} {}", date.year(), date.month(), date.day()),
             date.to_string(),
@@ -801,7 +802,7 @@ fn library_date(text: &[u8]) -> Reading {
 }
 
 fn library_time(text: &[u8]) -> Reading {
-    match OffsetTime::parse(text) {
+    match OffsetTimeFormat::STANDARD.read(text) {
         Ok(time) => Reading::Accepted(time_line_of(&time), time.to_string()),
         Err(DateTimeParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(reason_of(reason), index)
@@ -814,7 +815,7 @@ fn library_time(text: &[u8]) -> Reading {
 }
 
 fn library_date_time(text: &[u8]) -> Reading {
-    match OffsetDateTime::parse(text) {
+    match OffsetDateTimeFormat::STANDARD.read(text) {
         Ok(value) => {
             let date = value.date();
             Reading::Accepted(
@@ -841,11 +842,11 @@ fn library_date_time(text: &[u8]) -> Reading {
 fn library_duration(text: &[u8]) -> Reading {
     // The length is the library's choice, and the form is the second reading's: a text past the
     // default is read with the upper bound.
-    let parser = ltr8_datetime::DurationParser::builder()
+    let format = ltr8_datetime::DurationFormat::builder()
         .max_length(512)
         .build()
         .unwrap();
-    match parser.parse(text) {
+    match format.read(text) {
         Ok(value) => Reading::Accepted(value.nanoseconds().to_string(), value.to_string()),
         Err(SpanParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(span_reason_of(reason), index)
@@ -858,11 +859,11 @@ fn library_duration(text: &[u8]) -> Reading {
 }
 
 fn library_period(text: &[u8]) -> Reading {
-    let parser = ltr8_datetime::PeriodParser::builder()
+    let format = ltr8_datetime::PeriodFormat::builder()
         .max_length(512)
         .build()
         .unwrap();
-    match parser.parse(text) {
+    match format.read(text) {
         Ok(value) => Reading::Accepted(value.months().to_string(), value.to_string()),
         Err(SpanParserError::Syntax { reason, index, .. }) => {
             Reading::Refused(span_reason_of(reason), index)
@@ -1163,10 +1164,10 @@ fn every_day_about_the_ends_and_the_leap_centuries_is_read_as_the_calendar_has_i
                     (1..=12).contains(&month) && day >= 1 && day <= month_days(year, month);
                 let (_, second, library) = FORMATS[0];
                 agree("date", second, library, text.as_bytes());
-                assert_eq!(Date::is_valid(&text), exists, "{text}");
+                assert_eq!(DateFormat::STANDARD.is_valid(&text), exists, "{text}");
                 if exists {
                     real += 1;
-                    let date = Date::parse(&text).unwrap();
+                    let date = DateFormat::STANDARD.read(&text).unwrap();
                     assert_eq!(Date::new(date.year(), date.month(), date.day()), Ok(date));
                 } else {
                     assert!(
@@ -1176,7 +1177,11 @@ fn every_day_about_the_ends_and_the_leap_centuries_is_read_as_the_calendar_has_i
                 }
                 // The same day with a time of day, in a date-time.
                 let both = format!("{text}T00:00:00Z");
-                assert_eq!(OffsetDateTime::is_valid(&both), exists, "{both}");
+                assert_eq!(
+                    OffsetDateTimeFormat::STANDARD.is_valid(&both),
+                    exists,
+                    "{both}"
+                );
             }
         }
         assert_eq!(real, days);
@@ -1277,7 +1282,10 @@ fn every_value_is_written_as_the_second_reading_writes_it_and_reads_back() {
             duration.to_string(),
             write_duration(i128::from(nanoseconds))
         );
-        assert_eq!(Duration::parse(&duration.to_string()), Ok(duration));
+        assert_eq!(
+            DurationFormat::STANDARD.read(&duration.to_string()),
+            Ok(duration)
+        );
         let months = match random.below(3) {
             0 => random.next() as i32,
             1 => i32::MAX - random.below(3) as i32,
@@ -1292,7 +1300,7 @@ fn every_value_is_written_as_the_second_reading_writes_it_and_reads_back() {
             panic!("{period}")
         };
         assert_eq!(again, written);
-        assert_eq!(Period::parse(&period.to_string()), Ok(period));
+        assert_eq!(PeriodFormat::STANDARD.read(&period.to_string()), Ok(period));
     }
     // The least duration that is no value, and that a writer is not given.
     assert!(Duration::from_nanoseconds(i64::MIN).is_err());

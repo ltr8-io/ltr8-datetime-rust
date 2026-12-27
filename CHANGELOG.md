@@ -3,6 +3,61 @@
 What each version of `ltr8-datetime` changed. Its `MAJOR.MINOR` is the project's, the same in every
 port; its patch is this port's own.
 
+## Unreleased
+
+The parsers are replaced by formats, each one value that reads a type and writes it under the same
+options (Refs ltr8-io/ltr8-io-standards#99). Each break below is against 1.0.0.
+
+Removed:
+
+- `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser` and `PeriodParser`,
+  and their `...ParserBuilder`, with `ANY`, `builder()`, `parse`, `is_valid` and `violation`.
+- `Date::parse` and `Date::is_valid`, and the same of `OffsetTime`, `OffsetDateTime`, `Duration`
+  and `Period`. `FromStr` stays, as the read of each format's `STANDARD`.
+- `OffsetTime::text`, `OffsetDateTime::text` and `Written`: a format's write is under its
+  `z_reading`. `Display` stays, under `Rfc9557`.
+- `DateTimeParserError::Constraint` and `SpanParserError::Constraint`, which are now `Length`,
+  `Bound` and `FractionDigits`, and `Constraint::FractionDigits`, which no refusal names now.
+
+Added:
+
+- `DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat` and `PeriodFormat`,
+  each `Copy`, `Default` and `const`: `STANDARD`, the format of no option, and `builder()`, a
+  `...FormatBuilder` with the options the parser of the type had, whose `build()` answers a
+  `BuildError` for options that make no format. An accessor answers each option in force, the
+  defaults included, and two formats are equal where those are.
+- The reads `read`; `read_str`, the text as given and borrowed; `read_value`, the value's parts
+  handed to a function; of a duration `read_i64`, its nanoseconds, and of a period `read_i32`, its
+  months; `try_read`, `try_read_str`, `try_read_value`, `try_read_i64` and `try_read_i32`, which
+  answer `None` and make no error; and `is_valid`. Each takes a `str` or octets, and a range is a
+  slice.
+- The writes `write`, of a value, `write_parts`, of its parts, and `write_str`, of a text as given,
+  into a `String` or a `Vec<u8>`, and `is_writable`, `is_writable_parts` and `is_writable_str`.
+  `Sink` is the sealed trait of the two sinks.
+- `Length { constraint, count, bound }`, of a `SpanParserError`: which length, the length counted in
+  code points, and the bound.
+- `Bound { constraint, bound }`, of either error: which bound or step, and the format's own, in its
+  type, a `DateTimeBound` or a `SpanBound`.
+- `FractionDigits { bound }`, of either error: the format's `fraction_digits`.
+- `Unwritable { reason }`, of either error, which a write of parts that make no value gives, with the
+  `RangeError` of the value's constructor.
+
+Changed:
+
+- `min_length`, `max_length` and `fraction_digits` take a `u64`, and were a `usize` and a `u8`.
+- A write is held to the format's options, as a read is: to its bounds, its step, its
+  `fraction_digits`, and of a duration and a period to `min_length` and `max_length` by the length
+  of the text it would append. `DurationFormat::STANDARD` refuses no duration, since the longest
+  text is 27 code points; a format of a `max_length` of 3 refuses to write `P1D`, whose text is
+  `PT24H`. `Display` is held to no option.
+- A format given its default `max_length`, or a `min_length` of 0, is equal to one given none.
+- A refusal's message names the bound: "the text is 65 code points, longer than max_length, 64",
+  "the value is before min, 2026-01-01".
+- `read` of a text refused for its length counts the text's code points, for the error's count;
+  `try_read` and `is_valid` count none.
+- The suite is read at ltr8-io/ltr8-datetime's `53db188`, of 6,815 cases in 33 files. The port
+  declares `epoch_seconds` lacking, the format of a count of seconds, and skips its 1,451 cases.
+
 ## 1.0.0 - 2026-12-17
 
 The first release. It implements the project's contract at its first version, and passes the

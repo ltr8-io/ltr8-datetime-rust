@@ -7,7 +7,10 @@ use core::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use ltr8_datetime::{Date, Duration, OffsetDateTime, OffsetTime, Period, RangeError};
+use ltr8_datetime::{
+    Date, DateFormat, Duration, DurationFormat, OffsetDateTime, OffsetDateTimeFormat, OffsetTime,
+    OffsetTimeFormat, Period, PeriodFormat, RangeError,
+};
 use random::Random;
 
 fn hash_of<T: Hash>(value: &T) -> u64 {
@@ -17,11 +20,11 @@ fn hash_of<T: Hash>(value: &T) -> u64 {
 }
 
 fn time(text: &str) -> OffsetTime {
-    OffsetTime::parse(text).unwrap()
+    OffsetTimeFormat::STANDARD.read(text).unwrap()
 }
 
 fn date_time(text: &str) -> OffsetDateTime {
-    OffsetDateTime::parse(text).unwrap()
+    OffsetDateTimeFormat::STANDARD.read(text).unwrap()
 }
 
 #[test]
@@ -55,7 +58,11 @@ fn a_date_that_does_not_exist_is_not_made() {
     ] {
         assert_eq!(Date::new(year, 2, 29).is_ok(), leap, "{year}");
         assert!(Date::new(year, 2, 28).is_ok());
-        assert_eq!(Date::is_valid(&format!("{year:04}-02-29")), leap, "{year}");
+        assert_eq!(
+            DateFormat::STANDARD.is_valid(&format!("{year:04}-02-29")),
+            leap,
+            "{year}"
+        );
     }
     let date = Date::new(9999, 12, 31).unwrap();
     assert_eq!((date.year(), date.month(), date.day()), (9999, 12, 31));
@@ -135,7 +142,7 @@ fn a_value_holds_the_fields_it_was_made_of_and_reads_back_from_its_text() {
         let day = 1 + random.below(28) as u8;
         let date = Date::new(year, month, day).unwrap();
         assert_eq!((date.year(), date.month(), date.day()), (year, month, day));
-        assert_eq!(Date::parse(&date.to_string()), Ok(date));
+        assert_eq!(DateFormat::STANDARD.read(&date.to_string()), Ok(date));
         let offset = random.below(2879) as i16 - 1439;
         let unknown = offset == 0 && random.below(2) == 0;
         let nanosecond = match random.below(3) {
@@ -155,10 +162,16 @@ fn a_value_holds_the_fields_it_was_made_of_and_reads_back_from_its_text() {
         assert_eq!(value.nanosecond(), nanosecond);
         assert_eq!(value.offset_minutes(), offset);
         assert_eq!(value.unknown_offset(), unknown);
-        assert_eq!(OffsetTime::parse(&value.to_string()), Ok(value));
+        assert_eq!(
+            OffsetTimeFormat::STANDARD.read(&value.to_string()),
+            Ok(value)
+        );
         let both = OffsetDateTime::new(date, value);
         assert_eq!((both.date(), both.time()), (date, value));
-        assert_eq!(OffsetDateTime::parse(&both.to_string()), Ok(both));
+        assert_eq!(
+            OffsetDateTimeFormat::STANDARD.read(&both.to_string()),
+            Ok(both)
+        );
         assert_eq!(both.to_string(), format!("{date}T{value}"));
     }
 }
@@ -216,19 +229,37 @@ fn two_values_are_equal_where_what_was_written_is() {
     assert_eq!(a.cmp_instant(&c), Ordering::Equal);
     assert_eq!(a.epoch_nanoseconds(), b.epoch_nanoseconds());
     // A duration is its count, and a period its months.
-    assert_eq!(Duration::parse("PT60M"), Duration::parse("PT1H"));
-    assert_eq!(Duration::parse("P1D"), Duration::parse("PT24H"));
-    assert_eq!(Duration::parse("PT1.5S"), Duration::parse("PT0H0M1.500S"));
-    assert_eq!(Duration::parse("-PT0S"), Duration::parse("PT0S"));
-    assert_eq!(Period::parse("P1Y"), Period::parse("P12M"));
-    assert_eq!(Period::parse("-P0M"), Period::parse("P0Y"));
     assert_eq!(
-        hash_of(&Duration::parse("PT60M").unwrap()),
-        hash_of(&Duration::parse("PT1H").unwrap())
+        DurationFormat::STANDARD.read("PT60M"),
+        DurationFormat::STANDARD.read("PT1H")
     );
     assert_eq!(
-        hash_of(&Period::parse("P1Y").unwrap()),
-        hash_of(&Period::parse("P12M").unwrap())
+        DurationFormat::STANDARD.read("P1D"),
+        DurationFormat::STANDARD.read("PT24H")
+    );
+    assert_eq!(
+        DurationFormat::STANDARD.read("PT1.5S"),
+        DurationFormat::STANDARD.read("PT0H0M1.500S")
+    );
+    assert_eq!(
+        DurationFormat::STANDARD.read("-PT0S"),
+        DurationFormat::STANDARD.read("PT0S")
+    );
+    assert_eq!(
+        PeriodFormat::STANDARD.read("P1Y"),
+        PeriodFormat::STANDARD.read("P12M")
+    );
+    assert_eq!(
+        PeriodFormat::STANDARD.read("-P0M"),
+        PeriodFormat::STANDARD.read("P0Y")
+    );
+    assert_eq!(
+        hash_of(&DurationFormat::STANDARD.read("PT60M").unwrap()),
+        hash_of(&DurationFormat::STANDARD.read("PT1H").unwrap())
+    );
+    assert_eq!(
+        hash_of(&PeriodFormat::STANDARD.read("P1Y").unwrap()),
+        hash_of(&PeriodFormat::STANDARD.read("P12M").unwrap())
     );
 }
 
@@ -274,7 +305,10 @@ fn the_order_of_dates_is_the_calendar() {
     ];
     for (i, a) in dates.iter().enumerate() {
         for (j, b) in dates.iter().enumerate() {
-            let (a, b) = (Date::parse(a).unwrap(), Date::parse(b).unwrap());
+            let (a, b) = (
+                DateFormat::STANDARD.read(a).unwrap(),
+                DateFormat::STANDARD.read(b).unwrap(),
+            );
             assert_eq!(a.cmp(&b), i.cmp(&j));
             assert_eq!(a.partial_cmp(&b), Some(i.cmp(&j)));
             assert_eq!(a == b, i == j);
@@ -419,16 +453,16 @@ fn a_duration_is_made_within_2_to_the_63_less_one_either_side_of_zero() {
     assert_eq!(least.to_string(), "-PT2562047H47M16.854775807S");
     assert_eq!(most.nanoseconds(), -least.nanoseconds());
     assert!(least < most);
-    assert_eq!(Duration::parse(&most.to_string()), Ok(most));
-    assert_eq!(Duration::parse(&least.to_string()), Ok(least));
+    assert_eq!(DurationFormat::STANDARD.read(&most.to_string()), Ok(most));
+    assert_eq!(DurationFormat::STANDARD.read(&least.to_string()), Ok(least));
     // The order is the signed length.
     let mut all = [
-        Duration::parse("PT1S").unwrap(),
-        Duration::parse("-PT1S").unwrap(),
-        Duration::parse("PT0S").unwrap(),
+        DurationFormat::STANDARD.read("PT1S").unwrap(),
+        DurationFormat::STANDARD.read("-PT1S").unwrap(),
+        DurationFormat::STANDARD.read("PT0S").unwrap(),
         most,
         least,
-        Duration::parse("-PT0.000000001S").unwrap(),
+        DurationFormat::STANDARD.read("-PT0.000000001S").unwrap(),
     ];
     all.sort();
     let sorted: Vec<i64> = all.iter().map(Duration::nanoseconds).collect();
@@ -479,7 +513,11 @@ fn a_period_holds_any_i32_of_months() {
     for months in [0, 1, -1, 11, 12, 13, -12, i32::MAX, i32::MIN, i32::MIN + 1] {
         let period = Period::from_months(months);
         assert_eq!(period.months(), months);
-        assert_eq!(Period::parse(&period.to_string()), Ok(period), "{months}");
+        assert_eq!(
+            PeriodFormat::STANDARD.read(&period.to_string()),
+            Ok(period),
+            "{months}"
+        );
     }
     assert_eq!(Period::from_months(i32::MAX).to_string(), "P178956970Y7M");
     assert_eq!(Period::from_months(i32::MIN).to_string(), "-P178956970Y8M");
@@ -529,7 +567,7 @@ fn a_value_is_written_as_the_contract_writes_it() {
     ];
     for (text, written) in durations {
         assert_eq!(
-            Duration::parse(text).unwrap().to_string(),
+            DurationFormat::STANDARD.read(text).unwrap().to_string(),
             written,
             "{text}"
         );
@@ -541,7 +579,11 @@ fn a_value_is_written_as_the_contract_writes_it() {
         ("-P0Y6M", "-P6M"),
     ];
     for (text, written) in periods {
-        assert_eq!(Period::parse(text).unwrap().to_string(), written, "{text}");
+        assert_eq!(
+            PeriodFormat::STANDARD.read(text).unwrap().to_string(),
+            written,
+            "{text}"
+        );
     }
     // The longest of each, and no more than the buffer that holds it.
     assert_eq!(
@@ -573,7 +615,7 @@ fn a_value_is_padded_as_a_string_is() {
     let value = time("10:00:00Z");
     assert_eq!(format!("{value:>12}"), "   10:00:00Z");
     assert_eq!(format!("{:.5}", date_time("2026-01-02T10:00:00Z")), "2026-");
-    let duration = Duration::parse("PT1H").unwrap();
+    let duration = DurationFormat::STANDARD.read("PT1H").unwrap();
     assert_eq!(format!("{duration:>6}|{duration:<6}|"), "  PT1H|PT1H  |");
     let period = Period::from_months(1);
     assert_eq!(format!("{period:03}"), "P1M");

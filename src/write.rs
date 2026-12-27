@@ -160,11 +160,14 @@ impl Text {
         }
     }
 
+    /// The text written.
+    pub(crate) fn as_str(&self) -> &str {
+        // Every byte written is ASCII.
+        core::str::from_utf8(&self.octets[..self.length]).unwrap_or_default()
+    }
+
     /// Writes the text as a `str` is, so that a width and a precision act on it.
     pub(crate) fn pad(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match core::str::from_utf8(&self.octets[..self.length]) {
-            Ok(text) => f.pad(text),
-            Err(_) => Err(fmt::Error),
-        }
+        f.pad(self.as_str())
     }
 }

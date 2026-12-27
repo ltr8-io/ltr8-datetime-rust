@@ -3,8 +3,9 @@ use core::fmt;
 use core::str::FromStr;
 
 use crate::error::{DateTimeParserError, RangeError, SpanParserError};
-use crate::parser::PeriodParser;
-use crate::parser::{DateParser, DurationParser, OffsetDateTimeParser, OffsetTimeParser};
+use crate::format::{
+    DateFormat, DurationFormat, OffsetDateTimeFormat, OffsetTimeFormat, PeriodFormat,
+};
 use crate::read::month_length;
 use crate::write::Text;
 
@@ -14,7 +15,7 @@ use crate::write::Text;
 /// offset is not, to `-00:00`, and says that `Z` and `+00:00` imply that UTC is the preferred
 /// reference. RFC 9557 section 2.2 revises it: `Z` says that UTC is known and the local offset is
 /// not, and `+00:00` alone says that UTC is the preferred reference. So a `Z` has two meanings, and
-/// the reading is a setting of the parser and of the writer. No setting refuses a text, and the
+/// the reading is an option of a format, of its reads and its writes. No setting refuses a text, and the
 /// instant, every order and every bound are the same under both.
 ///
 /// | Text | `Rfc9557` (the default) | `Rfc3339` |
@@ -43,33 +44,6 @@ pub enum ZReading {
     Rfc3339,
 }
 
-/// A time or a date-time that is written under a reading of `Z`, which [`OffsetTime::text`] and
-/// [`OffsetDateTime::text`] give. It is written by `Display`, into a buffer on the stack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[must_use]
-pub struct Written<T> {
-    value: T,
-    z_reading: ZReading,
-}
-
-impl fmt::Display for Written<OffsetTime> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = Text::new();
-        text.time(&self.value, self.z_reading);
-        text.pad(f)
-    }
-}
-
-impl fmt::Display for Written<OffsetDateTime> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = Text::new();
-        text.date(&self.value.date);
-        text.byte(b'T');
-        text.time(&self.value.time, self.z_reading);
-        text.pad(f)
-    }
-}
-
 const NANOSECONDS_A_SECOND: i128 = 1_000_000_000;
 const NANOSECONDS_A_MINUTE: i128 = 60 * NANOSECONDS_A_SECOND;
 const NANOSECONDS_A_DAY: i128 = 86_400 * NANOSECONDS_A_SECOND;
@@ -81,9 +55,9 @@ const NANOSECONDS_A_DAY: i128 = 86_400 * NANOSECONDS_A_SECOND;
 /// calendar, so `Ord` agrees with `Eq`.
 ///
 /// ```
-/// use ltr8_datetime::Date;
+/// use ltr8_datetime::{Date, DateFormat};
 ///
-/// let date = Date::parse("2026-02-28")?;
+/// let date = DateFormat::STANDARD.read("2026-02-28")?;
 /// assert_eq!((date.year(), date.month(), date.day()), (2026, 2, 28));
 /// assert!(Date::new(2026, 2, 29).is_err());
 /// assert_eq!(Date::new(2024, 2, 29).unwrap().to_string(), "2024-02-29");
@@ -140,24 +114,6 @@ impl Date {
         self.day
     }
 
-    /// Reads a date, `YYYY-MM-DD`, of RFC 3339 section 5.6's `full-date`.
-    ///
-    /// A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an
-    /// index counts bytes. This is [`DateParser::ANY`]'s read.
-    ///
-    /// # Errors
-    ///
-    /// The text is no date, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeParserError> {
-        DateParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a date that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        DateParser::ANY.is_valid(text)
-    }
-
     /// The day number from the 1st of January 1970, which is 0.
     const fn epoch_day(&self) -> i64 {
         // Counted from the 1st of March, so that the leap day is the last of its year.
@@ -170,14 +126,9 @@ impl Date {
         era * 146_097 + day_of_era - 719_468
     }
 
-    /// The place of the date in the order of dates, as the parser's bounds compare it.
+    /// The place of the date in the order of dates, as a format's bounds compare it.
     pub(crate) const fn key(&self) -> i128 {
         ((self.year as i128) << 16) | ((self.month as i128) << 8) | self.day as i128
-    }
-
-    /// A date has no fraction of a second.
-    pub(crate) const fn fraction(&self) -> u32 {
-        0
     }
 }
 
@@ -189,11 +140,12 @@ impl fmt::Display for Date {
     }
 }
 
+/// The read of [`DateFormat::STANDARD`].
 impl FromStr for Date {
     type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
+        DateFormat::STANDARD.read(text)
     }
 }
 
@@ -216,8 +168,8 @@ impl FromStr for Date {
 /// use core::cmp::Ordering;
 /// use ltr8_datetime::OffsetTime;
 ///
-/// let a = OffsetTime::parse("10:00:00Z")?;
-/// let b = OffsetTime::parse("11:00:00+01:00")?;
+/// let a: OffsetTime = "10:00:00Z".parse()?;
+/// let b: OffsetTime = "11:00:00+01:00".parse()?;
 /// assert_ne!(a, b);
 /// assert_eq!(a.cmp_utc(&b), Ordering::Equal);
 /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
@@ -340,48 +292,6 @@ impl OffsetTime {
         self.unknown_offset
     }
 
-    /// Reads a time, `HH:MM:SS`, a fraction and an offset, of RFC 3339 section 5.6's `full-time`.
-    ///
-    /// A text is anything that gives its bytes, and an index counts bytes. This is
-    /// [`OffsetTimeParser::ANY`]'s read.
-    ///
-    /// # Errors
-    ///
-    /// The text is no time, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeParserError> {
-        OffsetTimeParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a time that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        OffsetTimeParser::ANY.is_valid(text)
-    }
-
-    pub(crate) const fn fraction(&self) -> u32 {
-        self.nanosecond
-    }
-
-    /// The time as text under a reading of `Z`: an offset of 0 is written by it, and every other
-    /// offset as `+hh:mm` or `-hh:mm`. `to_string` and `Display` write under
-    /// [`ZReading::Rfc9557`]. Pass the reading that the text was read under to write it back as
-    /// it was.
-    ///
-    /// ```
-    /// use ltr8_datetime::{OffsetTime, ZReading};
-    ///
-    /// let time = OffsetTime::parse("10:00:00Z")?;
-    /// assert_eq!(time.text(ZReading::Rfc9557).to_string(), "10:00:00Z");
-    /// assert_eq!(time.text(ZReading::Rfc3339).to_string(), "10:00:00-00:00");
-    /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
-    /// ```
-    pub const fn text(&self, z_reading: ZReading) -> Written<Self> {
-        Written {
-            value: *self,
-            z_reading,
-        }
-    }
-
     /// The nanoseconds from midnight, as written.
     const fn local_nanoseconds(&self) -> i128 {
         (self.hour as i128 * 3600 + self.minute as i128 * 60 + self.second as i128)
@@ -412,11 +322,12 @@ impl fmt::Display for OffsetTime {
     }
 }
 
+/// The read of [`OffsetTimeFormat::STANDARD`].
 impl FromStr for OffsetTime {
     type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
+        OffsetTimeFormat::STANDARD.read(text)
     }
 }
 
@@ -429,10 +340,10 @@ impl FromStr for OffsetTime {
 ///
 /// ```
 /// use core::cmp::Ordering;
-/// use ltr8_datetime::OffsetDateTime;
+/// use ltr8_datetime::OffsetDateTimeFormat;
 ///
-/// let a = OffsetDateTime::parse("2026-01-31T23:30:00-01:00")?;
-/// let b = OffsetDateTime::parse("2026-02-01T00:30:00Z")?;
+/// let a = OffsetDateTimeFormat::STANDARD.read("2026-01-31T23:30:00-01:00")?;
+/// let b = OffsetDateTimeFormat::STANDARD.read("2026-02-01T00:30:00Z")?;
 /// assert_ne!(a, b);
 /// assert_eq!(a.cmp_instant(&b), Ordering::Equal);
 /// assert_eq!(a.date().to_string(), "2026-01-31");
@@ -474,25 +385,6 @@ impl OffsetDateTime {
         self.time
     }
 
-    /// Reads a date-time, of RFC 3339 section 5.6's `date-time`. The `T` may be `t`, and the `Z`
-    /// `z`.
-    ///
-    /// A text is anything that gives its bytes, and an index counts bytes. This is
-    /// [`OffsetDateTimeParser::ANY`]'s read.
-    ///
-    /// # Errors
-    ///
-    /// The text is no date-time, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, DateTimeParserError> {
-        OffsetDateTimeParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a date-time that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        OffsetDateTimeParser::ANY.is_valid(text)
-    }
-
     /// The instant in nanoseconds from 1970-01-01T00:00:00Z, which is 0.
     ///
     /// Years 0000 to 9999 are 3.2 x 10^20 nanoseconds, which no 64 bits hold, so the count is an
@@ -514,28 +406,6 @@ impl OffsetDateTime {
     pub(crate) const fn key(&self) -> i128 {
         self.epoch_nanoseconds()
     }
-
-    pub(crate) const fn fraction(&self) -> u32 {
-        self.time.nanosecond
-    }
-
-    /// The date-time as text under a reading of `Z`, as [`OffsetTime::text`] writes a time.
-    /// `to_string` and `Display` write under [`ZReading::Rfc9557`].
-    ///
-    /// ```
-    /// use ltr8_datetime::{OffsetDateTime, ZReading};
-    ///
-    /// let moment = OffsetDateTime::parse("2026-12-15T09:30:00+00:00")?;
-    /// assert_eq!(moment.text(ZReading::Rfc9557).to_string(), "2026-12-15T09:30:00+00:00");
-    /// assert_eq!(moment.text(ZReading::Rfc3339).to_string(), "2026-12-15T09:30:00Z");
-    /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
-    /// ```
-    pub const fn text(&self, z_reading: ZReading) -> Written<Self> {
-        Written {
-            value: *self,
-            z_reading,
-        }
-    }
 }
 
 impl OffsetTime {
@@ -555,11 +425,12 @@ impl fmt::Display for OffsetDateTime {
     }
 }
 
+/// The read of [`OffsetDateTimeFormat::STANDARD`].
 impl FromStr for OffsetDateTime {
     type Err = DateTimeParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
+        OffsetDateTimeFormat::STANDARD.read(text)
     }
 }
 
@@ -577,11 +448,11 @@ impl FromStr for OffsetDateTime {
 ///
 /// ```
 /// use core::time::Duration as Std;
-/// use ltr8_datetime::Duration;
+/// use ltr8_datetime::{Duration, DurationFormat};
 ///
-/// let duration = Duration::parse("-PT1.5S")?;
+/// let duration = DurationFormat::STANDARD.read("-PT1.5S")?;
 /// assert_eq!(duration.nanoseconds(), -1_500_000_000);
-/// assert_eq!(Duration::parse("P3W")?.to_string(), "PT504H");
+/// assert_eq!("P3W".parse::<Duration>()?.to_string(), "PT504H");
 /// assert!(Std::try_from(duration).is_err());
 /// assert_eq!(Duration::try_from(Std::from_millis(1500))?.to_string(), "PT1.5S");
 /// # Ok::<(), Box<dyn core::error::Error>>(())
@@ -616,25 +487,6 @@ impl Duration {
         self.nanoseconds
     }
 
-    /// Reads a duration: an optional `-`, `P`, then a week alone, or a day and a time part, or a
-    /// time part. This is [`DurationParser::ANY`]'s read.
-    ///
-    /// A text is anything that gives its bytes, and an index counts bytes. A text of more than 64
-    /// code points is refused, whatever else is wrong with it.
-    ///
-    /// # Errors
-    ///
-    /// The text is no duration, or is too long, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, SpanParserError> {
-        DurationParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a duration that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        DurationParser::ANY.is_valid(text)
-    }
-
     pub(crate) const fn key(&self) -> i128 {
         self.nanoseconds as i128
     }
@@ -653,11 +505,12 @@ impl fmt::Display for Duration {
     }
 }
 
+/// The read of [`DurationFormat::STANDARD`].
 impl FromStr for Duration {
     type Err = SpanParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
+        DurationFormat::STANDARD.read(text)
     }
 }
 
@@ -691,9 +544,9 @@ impl TryFrom<Duration> for core::time::Duration {
 /// is in years and months, the years carrying every twelve months, and `P0M` for none.
 ///
 /// ```
-/// use ltr8_datetime::Period;
+/// use ltr8_datetime::{Period, PeriodFormat};
 ///
-/// let period = Period::parse("P1Y6M")?;
+/// let period = PeriodFormat::STANDARD.read("P1Y6M")?;
 /// assert_eq!(period.months(), 18);
 /// assert_eq!(Period::from_months(-3).to_string(), "-P3M");
 /// # Ok::<(), ltr8_datetime::SpanParserError>(())
@@ -716,32 +569,8 @@ impl Period {
         self.months
     }
 
-    /// Reads a period: an optional `-`, `P`, then years and months. This is
-    /// [`PeriodParser::ANY`]'s read.
-    ///
-    /// A text is anything that gives its bytes, and an index counts bytes. A text of more than 64
-    /// code points is refused, whatever else is wrong with it.
-    ///
-    /// # Errors
-    ///
-    /// The text is no period, or is too long, and the error says why and where.
-    pub fn parse<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<Self, SpanParserError> {
-        PeriodParser::ANY.parse(text)
-    }
-
-    /// Whether the text is a period that [`parse`](Self::parse) reads.
-    #[must_use]
-    pub fn is_valid<T: AsRef<[u8]> + ?Sized>(text: &T) -> bool {
-        PeriodParser::ANY.is_valid(text)
-    }
-
     pub(crate) const fn key(&self) -> i128 {
         self.months as i128
-    }
-
-    /// A period has no fraction of a second.
-    pub(crate) const fn fraction(&self) -> u32 {
-        0
     }
 }
 
@@ -753,11 +582,12 @@ impl fmt::Display for Period {
     }
 }
 
+/// The read of [`PeriodFormat::STANDARD`].
 impl FromStr for Period {
     type Err = SpanParserError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
+        PeriodFormat::STANDARD.read(text)
     }
 }
 

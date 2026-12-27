@@ -5,11 +5,11 @@
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateParser, DateParserBuilder, DateTimeParserError,
-    DateTimeReason, Duration, DurationParser, DurationParserBuilder, Limit, OffsetDateTime,
-    OffsetDateTimeParser, OffsetDateTimeParserBuilder, OffsetTime, OffsetTimeParser,
-    OffsetTimeParserBuilder, Period, PeriodParser, PeriodParserBuilder, RangeError,
-    SpanParserError, SpanReason, Written, ZReading,
+    BuildError, Constraint, Date, DateFormat, DateFormatBuilder, DateTimeBound,
+    DateTimeParserError, DateTimeReason, Duration, DurationFormat, DurationFormatBuilder, Limit,
+    OffsetDateTime, OffsetDateTimeFormat, OffsetDateTimeFormatBuilder, OffsetTime,
+    OffsetTimeFormat, OffsetTimeFormatBuilder, Period, PeriodFormat, PeriodFormatBuilder,
+    RangeError, SpanBound, SpanParserError, SpanReason, ZReading,
 };
 
 fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
@@ -24,32 +24,45 @@ fn each_type_is_plain_data() {
     plain::<Duration>();
     plain::<Period>();
     plain::<ZReading>();
-    plain::<Written<OffsetTime>>();
-    plain::<Written<OffsetDateTime>>();
-    plain::<DateParser>();
-    plain::<OffsetTimeParser>();
-    plain::<OffsetDateTimeParser>();
-    plain::<DurationParser>();
-    plain::<PeriodParser>();
-    plain::<DateParserBuilder>();
-    plain::<OffsetTimeParserBuilder>();
-    plain::<OffsetDateTimeParserBuilder>();
-    plain::<DurationParserBuilder>();
-    plain::<PeriodParserBuilder>();
+    plain::<DateFormat>();
+    plain::<OffsetTimeFormat>();
+    plain::<OffsetDateTimeFormat>();
+    plain::<DurationFormat>();
+    plain::<PeriodFormat>();
+    plain::<DateFormatBuilder>();
+    plain::<OffsetTimeFormatBuilder>();
+    plain::<OffsetDateTimeFormatBuilder>();
+    plain::<DurationFormatBuilder>();
+    plain::<PeriodFormatBuilder>();
     plain::<DateTimeParserError>();
     plain::<SpanParserError>();
     plain::<DateTimeReason>();
     plain::<SpanReason>();
     plain::<Constraint>();
+    plain::<Limit>();
+    plain::<DateTimeBound>();
+    plain::<SpanBound>();
     plain::<RangeError>();
     plain::<BuildError>();
     unwinds::<Date>();
     unwinds::<ZReading>();
-    unwinds::<Written<OffsetTime>>();
-    unwinds::<Written<OffsetDateTime>>();
+    unwinds::<DateFormat>();
+    unwinds::<OffsetTimeFormat>();
+    unwinds::<OffsetDateTimeFormat>();
+    unwinds::<PeriodFormat>();
     unwinds::<OffsetDateTime>();
-    unwinds::<DurationParser>();
+    unwinds::<DurationFormat>();
     unwinds::<DateTimeParserError>();
+    unwinds::<SpanParserError>();
+    // The formats are `Default`, which is the standard one.
+    assert_eq!(DateFormat::default(), DateFormat::STANDARD);
+    assert_eq!(OffsetTimeFormat::default(), OffsetTimeFormat::STANDARD);
+    assert_eq!(
+        OffsetDateTimeFormat::default(),
+        OffsetDateTimeFormat::STANDARD
+    );
+    assert_eq!(DurationFormat::default(), DurationFormat::STANDARD);
+    assert_eq!(PeriodFormat::default(), PeriodFormat::STANDARD);
     shown::<Date>();
     shown::<OffsetTime>();
     shown::<OffsetDateTime>();
@@ -181,9 +194,9 @@ fn each_reason_is_one_of_those_the_contract_names() {
     }
 }
 
-/// `is_valid` agrees with `parse` on each of a table of texts, for each parser and each entry.
+/// `is_valid` agrees with `read` on each of a table of texts, for each format and `FromStr`.
 #[test]
-fn is_valid_agrees_with_parse() {
+fn is_valid_agrees_with_read() {
     for text in [
         "",
         "2026-01-01",
@@ -193,9 +206,12 @@ fn is_valid_agrees_with_parse() {
         "0000-02-29",
         "9999-12-31",
     ] {
-        assert_eq!(Date::is_valid(text), Date::parse(text).is_ok(), "{text:?}");
-        assert_eq!(DateParser::ANY.is_valid(text), Date::parse(text).is_ok());
-        assert_eq!(text.parse::<Date>().is_ok(), Date::parse(text).is_ok());
+        assert_eq!(
+            DateFormat::STANDARD.is_valid(text),
+            DateFormat::STANDARD.read(text).is_ok(),
+            "{text:?}"
+        );
+        assert_eq!(text.parse::<Date>(), DateFormat::STANDARD.read(text));
     }
     for text in [
         "",
@@ -209,13 +225,13 @@ fn is_valid_agrees_with_parse() {
         "-PT0.000000001S",
     ] {
         assert_eq!(
-            Duration::is_valid(text),
-            Duration::parse(text).is_ok(),
+            DurationFormat::STANDARD.is_valid(text),
+            DurationFormat::STANDARD.read(text).is_ok(),
             "{text:?}"
         );
         assert_eq!(
-            Period::is_valid(text),
-            Period::parse(text).is_ok(),
+            PeriodFormat::STANDARD.is_valid(text),
+            PeriodFormat::STANDARD.read(text).is_ok(),
             "{text:?}"
         );
     }

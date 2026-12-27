@@ -1,4 +1,5 @@
-//! A read, a refusal and a judgement allocate nothing, and the library does not need an allocator.
+//! A read, a refusal and a check allocate nothing, and a write allocates what its sink grows by and
+//! nothing else.
 //! This test counts the allocations of the process, so it stands alone in its own file, and it is
 //! the one place that holds `unsafe`: the allocator of the standard library is wrapped to count.
 
@@ -8,8 +9,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ltr8_datetime::{
-    Date, DateParser, Duration, DurationParser, OffsetDateTime, OffsetTime, OffsetTimeParser,
-    Period, PeriodParser,
+    DateFormat, Duration, DurationFormat, OffsetDateTimeFormat, OffsetTimeFormat, PeriodFormat,
 };
 
 struct Counting;
@@ -41,7 +41,7 @@ fn count<R>(work: impl FnOnce() -> R) -> (R, usize) {
 }
 
 #[test]
-fn a_read_a_refusal_and_a_judgement_allocate_nothing() {
+fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
     // One test alone: the test harness runs others at once, and they would be counted.
     let long = [b'0'; 1000];
     let texts: [&[u8]; 14] = [
@@ -61,34 +61,94 @@ fn a_read_a_refusal_and_a_judgement_allocate_nothing() {
         &long,
     ];
     let min = Duration::from_nanoseconds(1).unwrap();
-    let parser = DurationParser::builder()
+    let format = DurationFormat::builder()
         .max_length(512)
         .min(min)
         .build()
         .unwrap();
-    let times = OffsetTimeParser::builder()
+    let times = OffsetTimeFormat::builder()
         .fraction_digits(3)
         .build()
         .unwrap();
     let (_, allocations) = count(|| {
         for text in texts {
-            let _ = Date::parse(text);
-            let _ = OffsetTime::parse(text);
-            let _ = OffsetDateTime::parse(text);
-            let _ = Duration::parse(text);
-            let _ = Period::parse(text);
-            let _ = Date::is_valid(text);
-            let _ = DateParser::ANY.parse(text);
-            let _ = DurationParser::ANY.parse(text);
-            let _ = PeriodParser::ANY.parse(text);
-            let _ = parser.parse(text);
-            let _ = parser.is_valid(text);
-            let _ = times.parse(text);
+            let _ = DateFormat::STANDARD.read(text);
+            let _ = OffsetTimeFormat::STANDARD.read(text);
+            let _ = OffsetDateTimeFormat::STANDARD.read(text);
+            let _ = DurationFormat::STANDARD.read(text);
+            let _ = PeriodFormat::STANDARD.read(text);
+            let _ = DateFormat::STANDARD.is_valid(text);
+            let _ = DateFormat::STANDARD.try_read(text);
+            let _ = DateFormat::STANDARD.read_str(text);
+            let _ = DateFormat::STANDARD.read_value(text, |year, _, _| year);
+            let _ = OffsetDateTimeFormat::STANDARD.try_read_str(text);
+            let _ = OffsetDateTimeFormat::STANDARD
+                .try_read_value(text, |_, _, _, _, _, _, _, _, unknown| unknown);
+            let _ = DurationFormat::STANDARD.read_i64(text);
+            let _ = DurationFormat::STANDARD.try_read_value(text, |count| count);
+            let _ = PeriodFormat::STANDARD.read_i32(text);
+            let _ = PeriodFormat::STANDARD.try_read(text);
+            let _ = format.read(text);
+            let _ = format.is_valid(text);
+            let _ = format.try_read(text);
+            let _ = times.read(text);
+            let _ = times.try_read(text);
         }
     });
     assert_eq!(allocations, 0);
+    // A write that is refused, and every check of a write, allocate nothing, and a write into a
+    // sink that has room allocates nothing either.
+    let moment = OffsetDateTimeFormat::STANDARD
+        .read("2026-01-01T10:00:00.123456789+10:30")
+        .unwrap();
+    let day = DurationFormat::STANDARD.read("P1D").unwrap();
+    let mut text = String::with_capacity(256);
+    let mut octets: Vec<u8> = Vec::with_capacity(256);
+    let (_, allocations) = count(|| {
+        let _ = times.write(&mut text, moment.time());
+        let _ = format.write(&mut text, Duration::from_nanoseconds(0).unwrap());
+        let _ = format.write_parts(&mut text, i64::MIN);
+        let _ = DateFormat::STANDARD.write_parts(&mut text, 2026, 2, 30);
+        let _ = DurationFormat::builder()
+            .max_length(3)
+            .build()
+            .unwrap()
+            .write(&mut octets, day);
+        let _ = DurationFormat::STANDARD.write_str(&mut text, "PT");
+        let _ = times.is_writable(moment.time());
+        let _ = format.is_writable_parts(5);
+        let _ = DurationFormat::STANDARD.is_writable_str("P1D");
+        assert!(text.is_empty() && octets.is_empty());
+        OffsetDateTimeFormat::STANDARD
+            .write(&mut text, moment)
+            .unwrap();
+        OffsetDateTimeFormat::STANDARD
+            .write(&mut octets, moment)
+            .unwrap();
+        DurationFormat::STANDARD.write(&mut text, day).unwrap();
+        PeriodFormat::STANDARD
+            .write_parts(&mut octets, -14)
+            .unwrap();
+        DateFormat::STANDARD
+            .write_str(&mut text, "2026-01-01")
+            .unwrap();
+    });
+    assert_eq!(allocations, 0);
+    assert_eq!(text, "2026-01-01T10:00:00.123456789+10:30PT24H2026-01-01");
+    assert_eq!(octets, b"2026-01-01T10:00:00.123456789+10:30-P1Y2M");
+    // A write into a sink with no room allocates what it grows by: once.
+    let mut empty = String::new();
+    let (_, allocations) = count(|| {
+        OffsetDateTimeFormat::STANDARD
+            .write(&mut empty, moment)
+            .unwrap()
+    });
+    assert_eq!(allocations, 1);
+    assert_eq!(empty.capacity(), empty.len());
     // A value is written to a formatter that holds no allocation, for its own part.
-    let value = OffsetDateTime::parse("2026-01-01T10:00:00.5Z").unwrap();
+    let value = OffsetDateTimeFormat::STANDARD
+        .read("2026-01-01T10:00:00.5Z")
+        .unwrap();
     let (_, allocations) = count(|| {
         use std::fmt::Write;
         struct Sink(usize);
@@ -104,7 +164,7 @@ fn a_read_a_refusal_and_a_judgement_allocate_nothing() {
         sink.0
     });
     assert_eq!(allocations, 0);
-    let counted = count(|| Date::parse("2026-01-01").unwrap().to_string());
+    let counted = count(|| DateFormat::STANDARD.read("2026-01-01").unwrap().to_string());
     assert_eq!(counted.0, "2026-01-01");
     assert!(
         counted.1 >= 1,

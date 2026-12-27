@@ -2,13 +2,14 @@
 
 mod suite;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateParser, DateTimeParserError, DateTimeReason, Duration,
-    DurationParser, Limit, OffsetDateTime, OffsetDateTimeParser, OffsetTime, OffsetTimeParser,
-    Period, PeriodParser, SpanParserError, SpanReason, ZReading,
+    BuildError, Constraint, Date, DateFormat, DateTimeParserError, DateTimeReason, Duration,
+    DurationFormat, Limit, OffsetDateTime, OffsetDateTimeFormat, OffsetTime, OffsetTimeFormat,
+    Period, PeriodFormat, SpanParserError, SpanReason, ZReading,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -70,7 +71,7 @@ impl From<Period> for Val {
 }
 
 /// A refusal of either kind.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 enum Refusal {
     DateTime(DateTimeParserError),
     Span(SpanParserError),
@@ -111,15 +112,16 @@ impl Val {
         }
         fields
     }
+}
 
-    /// The text of the value under the reading of `Z` that a case's writer is given.
-    fn text(&self, z_reading: ZReading) -> String {
+impl core::fmt::Display for Val {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Val::Date(value) => value.to_string(),
-            Val::Time(value) => value.text(z_reading).to_string(),
-            Val::DateTime(value) => value.text(z_reading).to_string(),
-            Val::Duration(value) => value.to_string(),
-            Val::Period(value) => value.to_string(),
+            Val::Date(value) => value.fmt(f),
+            Val::Time(value) => value.fmt(f),
+            Val::DateTime(value) => value.fmt(f),
+            Val::Duration(value) => value.fmt(f),
+            Val::Period(value) => value.fmt(f),
         }
     }
 }
@@ -145,9 +147,9 @@ fn time_fields(time: &OffsetTime, fields: &mut Fields) {
 /// The options of a case, as the suite states them.
 #[derive(Debug, Default, Clone)]
 struct Options {
-    min_length: Option<usize>,
-    max_length: Option<usize>,
-    fraction_digits: Option<u8>,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+    fraction_digits: Option<u64>,
     min: Option<String>,
     exclusive_min: Option<String>,
     max: Option<String>,
@@ -156,22 +158,22 @@ struct Options {
     z_reading: Option<ZReading>,
 }
 
-/// A parser of any of the five types.
+/// A format of any of the five types.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Parser {
-    Date(DateParser),
-    Time(OffsetTimeParser),
-    DateTime(OffsetDateTimeParser),
-    Duration(DurationParser),
-    Period(PeriodParser),
+enum Fmt {
+    Date(DateFormat),
+    Time(OffsetTimeFormat),
+    DateTime(OffsetDateTimeFormat),
+    Duration(DurationFormat),
+    Period(PeriodFormat),
 }
 
 /// How a case's options come out.
 #[allow(clippy::large_enum_variant)] // built once a case, and dropped
 enum Made {
-    Parser(Parser),
+    Format(Fmt),
     Refused,
-    /// An option that a `usize` or a `u8` holds no value for, so that no program can give it.
+    /// An option that a `u64` holds no value for, below 0, so that no program can give it.
     Unspeakable,
 }
 
@@ -182,7 +184,7 @@ enum Asking {
 }
 
 /// The families of the suite and the cases of each, as the hub's README states them.
-const FAMILIES: [(&str, usize); 26] = [
+const FAMILIES: [(&str, usize); 33] = [
     ("choice-duration-forms", 16),
     ("choice-fraction-length", 22),
     ("choice-leap-second", 11),
@@ -195,12 +197,19 @@ const FAMILIES: [(&str, usize); 26] = [
     ("date-time-grammar", 192),
     ("duration-grammar", 375),
     ("duration-values", 43),
+    ("epoch-seconds-digits", 360),
+    ("epoch-seconds-grammar", 394),
+    ("epoch-seconds-leading-zeros", 75),
+    ("epoch-seconds-length", 92),
+    ("epoch-seconds-options", 357),
+    ("epoch-seconds-range", 127),
+    ("epoch-seconds-writing", 33),
     ("first-fault", 35),
     ("fractions", 108),
     ("host-patterns", 322),
     ("host-values", 328),
     ("module-tables", 98),
-    ("octets", 444),
+    ("octets", 457),
     ("offsets", 72),
     ("options", 513),
     ("period-grammar", 158),
@@ -212,26 +221,33 @@ const FAMILIES: [(&str, usize); 26] = [
 ];
 
 /// The formats and the cases of each.
-const FORMATS: [(&str, usize); 5] = [
+const FORMATS: [(&str, usize); 6] = [
     ("date", 872),
     ("date-time", 1283),
     ("duration", 1061),
+    ("epoch-seconds", 1451),
     ("period", 599),
     ("time", 1549),
 ];
 
-/// The capabilities the port declares that it lacks, and the cases of each that the README's table
-/// says the suite holds. `octets` is not among them: the port reads octets.
-const DECLARED: [(&str, usize); 4] = [
+/// The capabilities the port declares that it lacks, and the cases of each that it skips, where a
+/// case marks more than one the first that [`marks`] gives. `octets` is not among them: the port
+/// reads octets. `epoch_seconds` is the format of a count of seconds, which the port has not, and
+/// its cases are those of that format alone.
+const DECLARED: [(&str, usize); 5] = [
     ("MAGNITUDE", 4),
     ("MONTHS_RANGE", 2),
     ("YEAR", 8),
+    ("epoch_seconds", 1451),
     ("lone_surrogates", 20),
 ];
 
 /// The capabilities that a case marks, by its content.
 fn marks(case: &Case) -> Vec<&'static str> {
     let mut marked = Vec::new();
+    if case.format == "epoch-seconds" {
+        marked.push("epoch_seconds");
+    }
     if matches!(case.asked, Asked::Octets(_)) {
         marked.push("octets");
     }
@@ -243,9 +259,13 @@ fn marks(case: &Case) -> Vec<&'static str> {
             "YEAR" => marked.push("YEAR"),
             "MAGNITUDE" => marked.push("MAGNITUDE"),
             "MONTHS_RANGE" => marked.push("MONTHS_RANGE"),
+            "FRACTION" => marked.push("FRACTION"),
             // A reason that the writer does not refuse for is a fault, which `judge` reports.
             _ => {}
         }
+    }
+    if case.options.contains_key("max_digits") {
+        marked.push("max_digits");
     }
     marked
 }
@@ -282,7 +302,7 @@ fn the_port_answers_every_case() {
     let skips: usize = skipped.values().sum();
     println!(
         "{} files, {ran} cases run, {} passed, {skips} skipped ({skipped:?}), {} faults; \
-         {unspeakable} of those run state an option that a usize or a u8 cannot hold",
+         {unspeakable} of those run state an option that a u64 cannot hold",
         suite.files,
         ran - failures.len(),
         suite.faults.len()
@@ -298,7 +318,7 @@ fn the_port_answers_every_case() {
     assert_eq!(formats, BTreeMap::from(FORMATS));
     assert_eq!(
         (suite.files, suite.cases.len(), ran, skips),
-        (26, 5364, 5330, 34)
+        (33, 6815, 5330, 1485)
     );
     // The README's table of capabilities is held to the cases that mark each: the table is what
     // the cases hold, a declaration that marks no case is a failure, and so is a skip that none
@@ -312,21 +332,21 @@ fn the_port_answers_every_case() {
     assert_eq!(
         table,
         BTreeMap::from([
+            ("FRACTION", 15),
             ("MAGNITUDE", 4),
             ("MONTHS_RANGE", 2),
             ("YEAR", 8),
-            ("lone_surrogates", 20),
-            ("octets", 488),
+            ("epoch_seconds", 1451),
+            ("lone_surrogates", 27),
+            ("max_digits", 360),
+            ("octets", 511),
         ])
     );
     assert_eq!(skipped, BTreeMap::from(DECLARED), "each skip is marked");
     for (name, count) in DECLARED {
         assert!(count > 0, "{name} marks a case");
     }
-    assert_eq!(
-        marked["octets"], 488,
-        "the cases of octets are run, and none is skipped"
-    );
+    assert_eq!(marked["octets"], 511, "the cases of octets are counted");
     assert_eq!(
         unspeakable, 7,
         "the cases of an option below 0 are run, as refusals of the options"
@@ -724,9 +744,9 @@ fn judge(case: &Case) -> Result<Asking, String> {
             "is of the format {format}, which this reader does not know"
         ));
     }
-    let parser = match (make(format, &case.options)?, &case.answer) {
-        (Made::Parser(_), Answer::Options) => return Err("the options are not refused".into()),
-        (Made::Parser(parser), _) => parser,
+    let fmt = match (make(format, &case.options)?, &case.answer) {
+        (Made::Format(_), Answer::Options) => return Err("the options are not refused".into()),
+        (Made::Format(fmt), _) => fmt,
         (Made::Refused, Answer::Options) => return Ok(Asking::Asked),
         (Made::Unspeakable, Answer::Options) => return Ok(Asking::Unspeakable),
         _ => return Err("the options are refused".into()),
@@ -758,8 +778,9 @@ fn judge(case: &Case) -> Result<Asking, String> {
     let accepted = matches!(expected, Said::Accepted(_));
 
     // The same text inside a larger one, read from a slice of it, as if it were all there is.
-    // What stands before and after changes no answer, and an index counts from the slice.
-    let mut said = vec![("bytes", parser.parse(&text))];
+    // What stands before and after changes no answer, and an index counts from the slice. Each
+    // ask puts every read of the format to the text and holds them to agree.
+    let mut said = vec![("bytes", fmt.ask(&text)?)];
     for (before, after) in [
         ("", ""),
         ("A", "A"),
@@ -774,26 +795,24 @@ fn judge(case: &Case) -> Result<Asking, String> {
         larger.extend(&text);
         larger.extend(after.as_bytes());
         let slice = &larger[before.len()..before.len() + text.len()];
-        said.push(("a slice of bytes", parser.parse(slice)));
+        said.push(("a slice of bytes", fmt.ask(slice)?));
     }
     if let Some(text) = units {
-        said.push(("text", parser.parse(text)));
-        said.push(("owned text", parser.parse(&text.to_owned())));
+        said.push(("text", fmt.ask(text)?));
+        said.push(("owned text", fmt.ask(&text.to_owned())?));
     }
-    // A plain read of a case with no option.
+    // The standard format, its default and `FromStr`, of a case with no option.
     if case.options.is_empty() {
-        said.push(("the plain read of bytes", plain(format, &text)));
+        let standard = Fmt::standard(format);
+        if Fmt::built_with_no_option(format)? != standard {
+            return Err("a format of no option is not the standard format".into());
+        }
+        if Fmt::default_of(format) != standard {
+            return Err("the default format is not the standard format".into());
+        }
+        said.push(("the standard format", standard.ask(&text)?));
         if let Some(text) = units {
-            said.push(("the plain read of a text", plain_text(format, text)));
             said.push(("from_str", from_str(format, text)));
-        }
-        let built = Parser::built_with_no_option(format)?;
-        said.push(("a parser built with no option", built.parse(&text)));
-        if built != Parser::any(format) {
-            return Err("a parser of no option is not the parser of the plain reads".into());
-        }
-        if plain_is_valid(format, &text) != accepted {
-            return Err(format!("the plain is_valid answered {}", !accepted));
         }
     }
     for (entry, said) in said {
@@ -802,66 +821,92 @@ fn judge(case: &Case) -> Result<Asking, String> {
             return Err(format!("{entry}: expected {expected:?}, answered {said:?}"));
         }
     }
-    if parser.is_valid(&text) != accepted {
-        return Err(format!("is_valid answered {}", !accepted));
-    }
     match (&case.answer, &expected) {
         (Answer::Accepted(_, written), Said::Accepted(_)) => {
             let written = written.as_deref().ok_or("states no written text")?;
-            let value = parser
-                .parse(&text)
+            let value = fmt
+                .ask(&text)?
                 .map_err(|error| format!("the read refuses an accepted text: {error:?}"))?;
-            accepted_asks(&parser, &value, written, z_reading_of(&case.options)?)?;
+            accepted_asks(&fmt, &value, written, z_reading_of(&case.options)?)?;
+            if let Some(text) = units {
+                write_str_asks(&fmt, text, true)?;
+            }
         }
-        (Answer::Constraint(_), Said::Constraint(name)) => {
-            judge_constraint(format, &case.options, &text, name)?;
+        (Answer::Constraint(_), Said::Constraint(_)) => {
+            judge_constraint(format, &case.options, &fmt, &text)?;
         }
         _ => {}
+    }
+    // A text that is refused is refused by its write as given, with the read's error.
+    if let (Some(text), false) = (units, accepted) {
+        write_str_asks(&fmt, text, false)?;
     }
     Ok(Asking::Asked)
 }
 
-/// The questions that every accepted case asks.
-fn accepted_asks(
-    parser: &Parser,
-    value: &Val,
-    written: &str,
-    z_reading: ZReading,
-) -> Result<(), String> {
-    if value.text(z_reading) != written {
-        return Err(format!(
-            "expected the text {written}, wrote {}",
-            value.text(z_reading)
-        ));
-    }
-    // The plain writer writes under RFC 9557's reading, whatever the parser's.
-    if let Val::Time(time) = value {
-        if time.to_string() != time.text(ZReading::Rfc9557).to_string() {
-            return Err("the plain writer of a time is not RFC 9557's".into());
+/// The questions that every accepted case asks of its value's write.
+fn accepted_asks(fmt: &Fmt, value: &Val, written: &str, z_reading: ZReading) -> Result<(), String> {
+    // The case's own format writes the value as the case states, but where a length judges the
+    // spelling: a text read under a `max_length` may spell a value that writes longer.
+    match fmt.write(value)? {
+        Ok(text) if text == written => {}
+        Ok(text) => return Err(format!("expected the text {written}, wrote {text}")),
+        Err(Refusal::Span(SpanParserError::Length { count, .. })) => {
+            let held = fmt.ask(written.as_bytes())?;
+            if !matches!(held, Err(Refusal::Span(SpanParserError::Length { .. })))
+                || usize::try_from(count) != Ok(written.len())
+            {
+                return Err(format!(
+                    "the write is refused for its length, {count}, and the text {written} is not"
+                ));
+            }
         }
+        Err(error) => return Err(format!("the write of a value read refuses it: {error:?}")),
     }
-    if let Val::DateTime(date_time) = value {
-        if date_time.to_string() != date_time.text(ZReading::Rfc9557).to_string() {
-            return Err("the plain writer of a date-time is not RFC 9557's".into());
-        }
+    // The format of the greatest length writes it as the case states, every way.
+    let permissive = Fmt::permissive(value, z_reading);
+    match permissive.write(value)? {
+        Ok(text) if text == written => {}
+        other => return Err(format!("expected the text {written}, wrote {other:?}")),
     }
-    if let Some(constraint) = parser.violation(value) {
+    // `Display` is the write of the default reading of `Z`.
+    let shown = value.to_string();
+    let standard = Fmt::permissive(value, ZReading::default())
+        .write(value)?
+        .map_err(|error| format!("the standard write refuses a value read: {error:?}"))?;
+    if shown != standard {
         return Err(format!(
-            "the judgement of the value read names {constraint:?}"
+            "Display wrote {shown}, and the standard write {standard}"
         ));
     }
     // The text written reads as the same value, whatever the case's options, and is written the
-    // same. It is read with the greatest `max_length`, since the case's own is of the text read.
-    let again = Parser::permissive(value, z_reading)
-        .parse(written.as_bytes())
+    // same.
+    let again = permissive
+        .ask(written.as_bytes())?
         .map_err(|error| format!("the text written does not read: {error:?}"))?;
-    if again != *value || again.text(z_reading) != written {
-        return Err("the text written reads as another value, or is written otherwise".into());
+    if again != *value {
+        return Err("the text written reads as another value".into());
     }
     Ok(())
 }
 
-/// A value of a case that writes: made from its fields, written as the case says.
+/// A write of the text as given: appended as it is where the read reads it, and refused with the
+/// read's error where it does not, with nothing appended.
+fn write_str_asks(fmt: &Fmt, text: &str, accepted: bool) -> Result<(), String> {
+    let read = fmt.ask(text.as_bytes())?;
+    let written = fmt.write_str(text)?;
+    match (read, written) {
+        (Ok(_), Ok(appended)) if accepted && appended == text => Ok(()),
+        (Err(read), Err(write)) if !accepted && read == write => Ok(()),
+        (read, write) => Err(format!(
+            "the write of the text as given answered {write:?}, and its read {read:?}"
+        )),
+    }
+}
+
+/// A value of a case that writes: made from its fields, written as the case says, by value and by
+/// its parts, through the format of the greatest bound, since a write is held to its format's
+/// bounds and the case states none.
 fn judge_value_written(
     format: &str,
     fields: &Map<String, Value>,
@@ -876,18 +921,16 @@ fn judge_value_written(
     }
     let z_reading = z_reading_of(&case.options)?;
     let value = make_value(format, fields)?;
-    if value.text(z_reading) != *written {
-        return Err(format!(
-            "expected the text {written}, wrote {}",
-            value.text(z_reading)
-        ));
+    let permissive = Fmt::permissive(&value, z_reading);
+    match permissive.write(&value)? {
+        Ok(text) if text == *written => {}
+        other => return Err(format!("expected the text {written}, wrote {other:?}")),
     }
-    let again = Parser::permissive(&value, z_reading)
-        .parse(written.as_bytes())
+    let again = permissive
+        .ask(written.as_bytes())?
         .map_err(|error| format!("the text written does not read: {error:?}"))?;
-    // A value made from fields as the library holds them is one a read gives, but for the offset
-    // of a time that was not written as read, which is within ±18:00 here and equal as made. It is
-    // read under the reading that wrote it, so the mark comes back.
+    // A value made from fields as the library holds them is one a read gives, the mark of the
+    // unknown offset among them, since it is read under the reading that wrote it.
     if again != value {
         return Err("the text written reads as another value".into());
     }
@@ -901,23 +944,22 @@ fn make_value(format: &str, fields: &Map<String, Value>) -> Result<Val, String> 
         Some(Item::Int(number)) => Ok(*number),
         other => Err(format!("{name} is {other:?}")),
     };
-    let small = |name: &str| -> Result<i64, String> { int(name) };
     let date = || -> Result<Date, String> {
         Date::new(
-            u16::try_from(small("year")?).map_err(|e| e.to_string())?,
-            u8::try_from(small("month")?).map_err(|e| e.to_string())?,
-            u8::try_from(small("day")?).map_err(|e| e.to_string())?,
+            u16::try_from(int("year")?).map_err(|e| e.to_string())?,
+            u8::try_from(int("month")?).map_err(|e| e.to_string())?,
+            u8::try_from(int("day")?).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())
     };
     let time = || -> Result<OffsetTime, String> {
         let unknown = matches!(shaped.get("unknown_offset"), Some(Item::Bool(true)));
         OffsetTime::new(
-            u8::try_from(small("hour")?).map_err(|e| e.to_string())?,
-            u8::try_from(small("minute")?).map_err(|e| e.to_string())?,
-            u8::try_from(small("second")?).map_err(|e| e.to_string())?,
-            u32::try_from(small("nanosecond")?).map_err(|e| e.to_string())?,
-            i16::try_from(small("offset_minutes")?).map_err(|e| e.to_string())?,
+            u8::try_from(int("hour")?).map_err(|e| e.to_string())?,
+            u8::try_from(int("minute")?).map_err(|e| e.to_string())?,
+            u8::try_from(int("second")?).map_err(|e| e.to_string())?,
+            u32::try_from(int("nanosecond")?).map_err(|e| e.to_string())?,
+            i16::try_from(int("offset_minutes")?).map_err(|e| e.to_string())?,
             unknown,
         )
         .map_err(|e| e.to_string())
@@ -934,7 +976,7 @@ fn make_value(format: &str, fields: &Map<String, Value>) -> Result<Val, String> 
             Val::Duration(Duration::from_nanoseconds(count).map_err(|e| e.to_string())?)
         }
         _ => Val::Period(Period::from_months(
-            i32::try_from(small("months")?).map_err(|e| e.to_string())?,
+            i32::try_from(int("months")?).map_err(|e| e.to_string())?,
         )),
     })
 }
@@ -949,37 +991,48 @@ fn z_reading_of(options: &Map<String, Value>) -> Result<ZReading, String> {
     }
 }
 
-/// The judgement of the value that the text reads to, by the case's options: it names the option
-/// that a read of the text names. A constraint on the text, `min_length` or `max_length`, is
-/// judged of no value.
+/// What a format refuses to read, it refuses to write, with the same error: the text is read with
+/// the options on the text alone, and its value written by a format of the case's options on the
+/// value and the greatest length, whose refusal is the case's read's. A constraint on the text,
+/// `min_length` or `max_length`, is of no value.
 fn judge_constraint(
     format: &str,
     options: &Map<String, Value>,
+    fmt: &Fmt,
     text: &[u8],
-    name: &str,
 ) -> Result<(), String> {
-    if matches!(name, "min_length" | "max_length") {
+    let read = fmt.ask(text)?;
+    if matches!(read, Err(Refusal::Span(SpanParserError::Length { .. }))) {
         return Ok(());
     }
-    // The text read with every option that names a constraint on the value taken away.
-    let on_the_text: Map<String, Value> = options
-        .iter()
-        .filter(|(option, _)| matches!(option.as_str(), "min_length" | "max_length" | "z_reading"))
-        .map(|(option, value)| (option.clone(), value.clone()))
-        .collect();
-    let Made::Parser(reader) = make(format, &on_the_text)? else {
-        return Err("the options on the text make no parser".into());
+    let keep = |on_the_text: bool| -> Map<String, Value> {
+        options
+            .iter()
+            .filter(|(option, _)| {
+                let of_the_text =
+                    matches!(option.as_str(), "min_length" | "max_length" | "z_reading");
+                of_the_text == on_the_text || option.as_str() == "z_reading"
+            })
+            .map(|(option, value)| (option.clone(), value.clone()))
+            .collect()
     };
-    let value = reader.parse(text).map_err(|error| {
+    let Made::Format(reader) = make(format, &keep(true))? else {
+        return Err("the options on the text make no format".into());
+    };
+    let value = reader.ask(text)?.map_err(|error| {
         format!("the text does not read without the value's options: {error:?}")
     })?;
-    let Made::Parser(judge) = make(format, options)? else {
-        return Err("the options make no parser".into());
+    let mut on_the_value = keep(false);
+    if matches!(format, "duration" | "period") {
+        on_the_value.insert("max_length".into(), json!(512));
+    }
+    let Made::Format(writer) = make(format, &on_the_value)? else {
+        return Err("the options on the value make no format".into());
     };
-    match judge.violation(&value).map(constraint_name) {
-        Some(found) if found == name => Ok(()),
-        other => Err(format!(
-            "violation of the value named {other:?}, not {name}"
+    match (writer.write(&value)?, read) {
+        (Err(write), Err(read)) if write == read => Ok(()),
+        (write, read) => Err(format!(
+            "the write of the value answered {write:?}, and the read of its text {read:?}"
         )),
     }
 }
@@ -1043,21 +1096,16 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
         match name.as_str() {
             "min_length" | "max_length" | "fraction_digits" => {
                 let number = value.as_i64().ok_or(format!("{name} is no whole number"))?;
-                // A number that no `usize` or `u8` holds cannot be given: the port is not asked
+                // A number below 0, which no `u64` holds, cannot be given: the port is not asked
                 // it, and so refuses it.
+                let Ok(number) = u64::try_from(number) else {
+                    unspeakable = true;
+                    continue;
+                };
                 match name.as_str() {
-                    "min_length" => match usize::try_from(number) {
-                        Ok(number) => made.min_length = Some(number),
-                        Err(_) => unspeakable = true,
-                    },
-                    "max_length" => match usize::try_from(number) {
-                        Ok(number) => made.max_length = Some(number),
-                        Err(_) => unspeakable = true,
-                    },
-                    _ => match u8::try_from(number) {
-                        Ok(number) => made.fraction_digits = Some(number),
-                        Err(_) => unspeakable = true,
-                    },
+                    "min_length" => made.min_length = Some(number),
+                    "max_length" => made.max_length = Some(number),
+                    _ => made.fraction_digits = Some(number),
                 }
             }
             "z_reading" => made.z_reading = Some(z_reading_of(options)?),
@@ -1079,8 +1127,8 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
     if unspeakable {
         return Ok(Made::Unspeakable);
     }
-    Ok(match parser_of(format, &made)? {
-        Ok(parser) => Made::Parser(parser),
+    Ok(match format_of(format, &made)? {
+        Ok(fmt) => Made::Format(fmt),
         Err(_) => Made::Refused,
     })
 }
@@ -1089,30 +1137,30 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
 /// format and no text of a length.
 fn bound(format: &str, text: &str) -> Result<Val, String> {
     let permissive = match format {
-        "date" => Parser::Date(DateParser::ANY),
-        "time" => Parser::Time(OffsetTimeParser::ANY),
-        "date-time" => Parser::DateTime(OffsetDateTimeParser::ANY),
-        "duration" => Parser::Duration(
-            DurationParser::builder()
+        "date" => Fmt::Date(DateFormat::STANDARD),
+        "time" => Fmt::Time(OffsetTimeFormat::STANDARD),
+        "date-time" => Fmt::DateTime(OffsetDateTimeFormat::STANDARD),
+        "duration" => Fmt::Duration(
+            DurationFormat::builder()
                 .max_length(512)
                 .build()
                 .map_err(|e| e.to_string())?,
         ),
-        _ => Parser::Period(
-            PeriodParser::builder()
+        _ => Fmt::Period(
+            PeriodFormat::builder()
                 .max_length(512)
                 .build()
                 .map_err(|e| e.to_string())?,
         ),
     };
     permissive
-        .parse(text.as_bytes())
+        .ask(text.as_bytes())?
         .map_err(|error| format!("the bound {text} does not read: {error:?}"))
 }
 
-/// The parser that the options make, or the options' refusal. A bound that is no text of the
+/// The format that the options make, or the options' refusal. A bound that is no text of the
 /// format is a fault of the suite.
-fn parser_of(format: &str, options: &Options) -> Result<Result<Parser, BuildError>, String> {
+fn format_of(format: &str, options: &Options) -> Result<Result<Fmt, BuildError>, String> {
     macro_rules! build {
         ($builder:expr, $take:path) => {{
             let mut builder = $builder;
@@ -1168,126 +1216,323 @@ fn parser_of(format: &str, options: &Options) -> Result<Result<Parser, BuildErro
     }
     Ok(match format {
         "date" => {
-            let builder = build!(DateParser::builder(), Val::Date);
-            builder.build().map(Parser::Date)
+            let builder = build!(DateFormat::builder(), Val::Date);
+            builder.build().map(Fmt::Date)
         }
         "time" => {
-            let mut builder = build!(OffsetTimeParser::builder(), Val::Time);
+            let mut builder = build!(OffsetTimeFormat::builder(), Val::Time);
             digits!(builder);
             z!(builder);
-            builder.build().map(Parser::Time)
+            builder.build().map(Fmt::Time)
         }
         "date-time" => {
-            let mut builder = build!(OffsetDateTimeParser::builder(), Val::DateTime);
+            let mut builder = build!(OffsetDateTimeFormat::builder(), Val::DateTime);
             digits!(builder);
             z!(builder);
-            builder.build().map(Parser::DateTime)
+            builder.build().map(Fmt::DateTime)
         }
         "duration" => {
-            let mut builder = build!(DurationParser::builder(), Val::Duration);
+            let mut builder = build!(DurationFormat::builder(), Val::Duration);
             digits!(builder);
             spans!(builder, Val::Duration);
-            builder.build().map(Parser::Duration)
+            builder.build().map(Fmt::Duration)
         }
         _ => {
-            let mut builder = build!(PeriodParser::builder(), Val::Period);
+            let mut builder = build!(PeriodFormat::builder(), Val::Period);
             spans!(builder, Val::Period);
-            builder.build().map(Parser::Period)
+            builder.build().map(Fmt::Period)
         }
     })
 }
 
-impl Parser {
-    fn any(format: &str) -> Parser {
+/// Each read of a format, and the read's errors.
+type Read = Result<Val, Refusal>;
+
+impl Fmt {
+    fn standard(format: &str) -> Fmt {
         match format {
-            "date" => Parser::Date(DateParser::ANY),
-            "time" => Parser::Time(OffsetTimeParser::ANY),
-            "date-time" => Parser::DateTime(OffsetDateTimeParser::ANY),
-            "duration" => Parser::Duration(DurationParser::ANY),
-            _ => Parser::Period(PeriodParser::ANY),
+            "date" => Fmt::Date(DateFormat::STANDARD),
+            "time" => Fmt::Time(OffsetTimeFormat::STANDARD),
+            "date-time" => Fmt::DateTime(OffsetDateTimeFormat::STANDARD),
+            "duration" => Fmt::Duration(DurationFormat::STANDARD),
+            _ => Fmt::Period(PeriodFormat::STANDARD),
         }
     }
 
-    fn built_with_no_option(format: &str) -> Result<Parser, String> {
-        let built = parser_of(format, &Options::default())?;
+    fn default_of(format: &str) -> Fmt {
+        match format {
+            "date" => Fmt::Date(DateFormat::default()),
+            "time" => Fmt::Time(OffsetTimeFormat::default()),
+            "date-time" => Fmt::DateTime(OffsetDateTimeFormat::default()),
+            "duration" => Fmt::Duration(DurationFormat::default()),
+            _ => Fmt::Period(PeriodFormat::default()),
+        }
+    }
+
+    fn built_with_no_option(format: &str) -> Result<Fmt, String> {
+        let built = format_of(format, &Options::default())?;
         built.map_err(|error| error.to_string())
     }
 
-    /// A parser that admits the text of any value that it can write, for the text written to be
-    /// read back.
-    fn permissive(value: &Val, z_reading: ZReading) -> Parser {
+    /// A format that admits the text of any value that it can write, for the text written to be
+    /// read back: of the reading of `Z` given and the greatest length.
+    fn permissive(value: &Val, z_reading: ZReading) -> Fmt {
         match value {
-            Val::Date(_) => Parser::Date(DateParser::ANY),
-            Val::Time(_) => Parser::Time(
-                OffsetTimeParser::builder()
+            Val::Date(_) => Fmt::Date(DateFormat::STANDARD),
+            Val::Time(_) => Fmt::Time(
+                OffsetTimeFormat::builder()
                     .z_reading(z_reading)
                     .build()
-                    .expect("a parser of one option"),
+                    .expect("a format of one option"),
             ),
-            Val::DateTime(_) => Parser::DateTime(
-                OffsetDateTimeParser::builder()
+            Val::DateTime(_) => Fmt::DateTime(
+                OffsetDateTimeFormat::builder()
                     .z_reading(z_reading)
                     .build()
-                    .expect("a parser of one option"),
+                    .expect("a format of one option"),
             ),
-            Val::Duration(_) => Parser::Duration(DurationParser::ANY),
-            Val::Period(_) => Parser::Period(PeriodParser::ANY),
+            Val::Duration(_) => Fmt::Duration(
+                DurationFormat::builder()
+                    .max_length(512)
+                    .build()
+                    .expect("a format of one option"),
+            ),
+            Val::Period(_) => Fmt::Period(
+                PeriodFormat::builder()
+                    .max_length(512)
+                    .build()
+                    .expect("a format of one option"),
+            ),
         }
     }
 
-    fn parse<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Val, Refusal> {
-        Ok(match self {
-            Parser::Date(parser) => parser.parse(text)?.into(),
-            Parser::Time(parser) => parser.parse(text)?.into(),
-            Parser::DateTime(parser) => parser.parse(text)?.into(),
-            Parser::Duration(parser) => parser.parse(text)?.into(),
-            Parser::Period(parser) => parser.parse(text)?.into(),
+    /// Every read of the format, held to agree: `read`, `try_read`, `read_str`, `try_read_str`,
+    /// `read_value`, `try_read_value`, the narrower read of a duration and a period and its quiet
+    /// form, and `is_valid`. The answer is `read`'s; a disagreement is the failure.
+    fn ask<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Read, String> {
+        let calls = Cell::new(0usize);
+        let count = || calls.set(calls.get() + 1);
+        macro_rules! reads {
+            ($format:expr, $wrap:path, $of:expr) => {{
+                let format = $format;
+                let of = $of;
+                (
+                    format.read(text).map($wrap).map_err(Refusal::from),
+                    format.try_read(text).map($wrap),
+                    format.is_valid(text),
+                    format
+                        .read_str(text)
+                        .map(str::as_bytes)
+                        .map_err(Refusal::from),
+                    format.try_read_str(text).map(str::as_bytes),
+                    format.read_value(text, of).map_err(Refusal::from),
+                    format.try_read_value(text, of),
+                )
+            }};
+        }
+        let mut narrow: Option<(Read, Option<Val>)> = None;
+        let (read, quiet, valid, as_given, quiet_given, by_value, quiet_value) = match *self {
+            Fmt::Date(format) => reads!(format, Val::Date, |year, month, day| {
+                count();
+                Val::Date(Date::new(year, month, day).unwrap())
+            }),
+            Fmt::Time(format) => reads!(format, Val::Time, |h, m, s, n, o, u| {
+                count();
+                Val::Time(OffsetTime::new(h, m, s, n, o, u).unwrap())
+            }),
+            Fmt::DateTime(format) => {
+                reads!(format, Val::DateTime, |y, mo, d, h, mi, s, n, o, u| {
+                    count();
+                    Val::DateTime(OffsetDateTime::new(
+                        Date::new(y, mo, d).unwrap(),
+                        OffsetTime::new(h, mi, s, n, o, u).unwrap(),
+                    ))
+                })
+            }
+            Fmt::Duration(format) => {
+                let of = |count: i64| Val::Duration(Duration::from_nanoseconds(count).unwrap());
+                narrow = Some((
+                    format.read_i64(text).map(of).map_err(Refusal::from),
+                    format.try_read_i64(text).map(of),
+                ));
+                reads!(format, Val::Duration, |nanoseconds| {
+                    count();
+                    of(nanoseconds)
+                })
+            }
+            Fmt::Period(format) => {
+                let of = |months: i32| Val::Period(Period::from_months(months));
+                narrow = Some((
+                    format.read_i32(text).map(of).map_err(Refusal::from),
+                    format.try_read_i32(text).map(of),
+                ));
+                reads!(format, Val::Period, |months| {
+                    count();
+                    of(months)
+                })
+            }
+        };
+        let fault = |what: &str| {
+            Err(format!(
+                "{what} disagrees with read, which answered {read:?}"
+            ))
+        };
+        if quiet != read.clone().ok() {
+            return fault("try_read");
+        }
+        if valid != read.is_ok() {
+            return fault("is_valid");
+        }
+        // `read_str` answers the very text given, borrowed.
+        match (&as_given, &read) {
+            (Ok(given), Ok(_)) if core::ptr::eq(*given, text.as_ref()) => {}
+            (Err(given), Err(error)) if given == error => {}
+            _ => return fault("read_str"),
+        }
+        if quiet_given != as_given.clone().ok() {
+            return fault("try_read_str");
+        }
+        if by_value != read || quiet_value != read.clone().ok() {
+            return fault("read_value");
+        }
+        // The function is called once by each of the two reads of a value, after the text is
+        // judged, and never for a text refused.
+        if calls.get() != 2 * usize::from(read.is_ok()) {
+            return Err(format!(
+                "read_value called its function {} times",
+                calls.get()
+            ));
+        }
+        if let Some((narrow, quiet_narrow)) = narrow {
+            if narrow != read || quiet_narrow != read.clone().ok() {
+                return fault("the narrower read");
+            }
+        }
+        Ok(read)
+    }
+
+    /// The write of a value, by value and by its parts, into a `String` and a `Vec<u8>` that each
+    /// hold a text already, held to agree with each other and with `is_writable` and
+    /// `is_writable_parts`. A refused write appends nothing.
+    fn write(&self, value: &Val) -> Result<Result<String, Refusal>, String> {
+        let mut answers: Vec<(Result<(), Refusal>, String)> = Vec::new();
+        let mut checks = Vec::new();
+        macro_rules! into_both {
+            ($write:expr) => {{
+                let mut text = String::from("before ");
+                let answer = $write(&mut text).map_err(Refusal::from);
+                answers.push((answer, text));
+                let mut octets = b"before ".to_vec();
+                let answer = $write(&mut octets).map_err(Refusal::from);
+                answers.push((answer, String::from_utf8(octets).expect("UTF-8")));
+            }};
+        }
+        match (*self, *value) {
+            (Fmt::Date(format), Val::Date(date)) => {
+                into_both!(|sink| format.write(sink, date));
+                into_both!(|sink| format.write_parts(sink, date.year(), date.month(), date.day()));
+                checks.push(format.is_writable(date));
+                checks.push(format.is_writable_parts(date.year(), date.month(), date.day()));
+            }
+            (Fmt::Time(format), Val::Time(time)) => {
+                let (h, m, s, n, o, u) = time_parts(time);
+                into_both!(|sink| format.write(sink, time));
+                into_both!(|sink| format.write_parts(sink, h, m, s, n, o, u));
+                checks.push(format.is_writable(time));
+                checks.push(format.is_writable_parts(h, m, s, n, o, u));
+            }
+            (Fmt::DateTime(format), Val::DateTime(date_time)) => {
+                let date = date_time.date();
+                let (y, mo, d) = (date.year(), date.month(), date.day());
+                let (h, mi, s, n, o, u) = time_parts(date_time.time());
+                into_both!(|sink| format.write(sink, date_time));
+                into_both!(|sink| format.write_parts(sink, y, mo, d, h, mi, s, n, o, u));
+                checks.push(format.is_writable(date_time));
+                checks.push(format.is_writable_parts(y, mo, d, h, mi, s, n, o, u));
+            }
+            (Fmt::Duration(format), Val::Duration(duration)) => {
+                into_both!(|sink| format.write(sink, duration));
+                into_both!(|sink| format.write_parts(sink, duration.nanoseconds()));
+                checks.push(format.is_writable(duration));
+                checks.push(format.is_writable_parts(duration.nanoseconds()));
+            }
+            (Fmt::Period(format), Val::Period(period)) => {
+                into_both!(|sink| format.write(sink, period));
+                into_both!(|sink| format.write_parts(sink, period.months()));
+                checks.push(format.is_writable(period));
+                checks.push(format.is_writable_parts(period.months()));
+            }
+            _ => return Err("a value of another type".into()),
+        }
+        let (first, text) = &answers[0];
+        for (answer, other) in &answers {
+            if answer != first || other != text {
+                return Err(format!("the writes disagree: {answers:?}"));
+            }
+        }
+        if checks.iter().any(|check| *check != first.is_ok()) {
+            return Err(format!(
+                "a check of the write disagrees with it: {checks:?}"
+            ));
+        }
+        let appended = text.strip_prefix("before ").expect("the text held before");
+        Ok(match first {
+            Ok(()) => Ok(appended.to_owned()),
+            Err(_) if !appended.is_empty() => {
+                return Err(format!("a refused write appended {appended}"));
+            }
+            Err(error) => Err(error.clone()),
         })
     }
 
-    fn is_valid<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> bool {
-        match self {
-            Parser::Date(parser) => parser.is_valid(text),
-            Parser::Time(parser) => parser.is_valid(text),
-            Parser::DateTime(parser) => parser.is_valid(text),
-            Parser::Duration(parser) => parser.is_valid(text),
-            Parser::Period(parser) => parser.is_valid(text),
+    /// The write of a text as given, into a `String` and a `Vec<u8>`, held to agree with each other
+    /// and with `is_writable_str`.
+    fn write_str(&self, text: &str) -> Result<Result<String, Refusal>, String> {
+        macro_rules! both {
+            ($format:expr) => {{
+                let format = $format;
+                let mut sink = String::from("before ");
+                let answer = format.write_str(&mut sink, text).map_err(Refusal::from);
+                let mut octets = b"before ".to_vec();
+                let octet_answer = format.write_str(&mut octets, text).map_err(Refusal::from);
+                if answer != octet_answer || sink.as_bytes() != octets {
+                    return Err("write_str into text and into octets disagree".into());
+                }
+                if format.is_writable_str(text) != answer.is_ok() {
+                    return Err("is_writable_str disagrees with write_str".into());
+                }
+                let appended = sink.strip_prefix("before ").expect("the text held before");
+                match answer {
+                    Ok(()) => Ok(appended.to_owned()),
+                    Err(_) if !appended.is_empty() => {
+                        return Err(format!("a refused write appended {appended}"));
+                    }
+                    Err(error) => Err(error),
+                }
+            }};
         }
-    }
-
-    fn violation(&self, value: &Val) -> Option<Constraint> {
-        match (self, value) {
-            (Parser::Date(parser), Val::Date(value)) => parser.violation(value),
-            (Parser::Time(parser), Val::Time(value)) => parser.violation(value),
-            (Parser::DateTime(parser), Val::DateTime(value)) => parser.violation(value),
-            (Parser::Duration(parser), Val::Duration(value)) => parser.violation(value),
-            (Parser::Period(parser), Val::Period(value)) => parser.violation(value),
-            _ => panic!("a value of another type"),
-        }
+        Ok(match *self {
+            Fmt::Date(format) => both!(format),
+            Fmt::Time(format) => both!(format),
+            Fmt::DateTime(format) => both!(format),
+            Fmt::Duration(format) => both!(format),
+            Fmt::Period(format) => both!(format),
+        })
     }
 }
 
-fn plain(format: &str, text: &[u8]) -> Result<Val, Refusal> {
-    Ok(match format {
-        "date" => Date::parse(text)?.into(),
-        "time" => OffsetTime::parse(text)?.into(),
-        "date-time" => OffsetDateTime::parse(text)?.into(),
-        "duration" => Duration::parse(text)?.into(),
-        _ => Period::parse(text)?.into(),
-    })
+fn time_parts(time: OffsetTime) -> (u8, u8, u8, u32, i16, bool) {
+    (
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond(),
+        time.offset_minutes(),
+        time.unknown_offset(),
+    )
 }
 
-fn plain_text(format: &str, text: &str) -> Result<Val, Refusal> {
-    Ok(match format {
-        "date" => Date::parse(text)?.into(),
-        "time" => OffsetTime::parse(text)?.into(),
-        "date-time" => OffsetDateTime::parse(text)?.into(),
-        "duration" => Duration::parse(text)?.into(),
-        _ => Period::parse(text)?.into(),
-    })
-}
-
-fn from_str(format: &str, text: &str) -> Result<Val, Refusal> {
+fn from_str(format: &str, text: &str) -> Read {
     Ok(match format {
         "date" => text.parse::<Date>()?.into(),
         "time" => text.parse::<OffsetTime>()?.into(),
@@ -1297,17 +1542,7 @@ fn from_str(format: &str, text: &str) -> Result<Val, Refusal> {
     })
 }
 
-fn plain_is_valid(format: &str, text: &[u8]) -> bool {
-    match format {
-        "date" => Date::is_valid(text),
-        "time" => OffsetTime::is_valid(text),
-        "date-time" => OffsetDateTime::is_valid(text),
-        "duration" => Duration::is_valid(text),
-        _ => Period::is_valid(text),
-    }
-}
-
-fn said_of(answer: Result<Val, Refusal>) -> Said {
+fn said_of(answer: Read) -> Said {
     match answer {
         Ok(value) => Said::Accepted(value.fields()),
         Err(Refusal::DateTime(DateTimeParserError::Syntax { reason, index, .. })) => {
@@ -1320,12 +1555,17 @@ fn said_of(answer: Result<Val, Refusal>) -> Said {
         | Err(Refusal::Span(SpanParserError::Limit { limit, index, .. })) => {
             Said::Limit(limit_name(limit), index)
         }
-        Err(Refusal::DateTime(DateTimeParserError::Constraint { constraint, .. }))
-        | Err(Refusal::Span(SpanParserError::Constraint { constraint, .. })) => {
+        Err(Refusal::DateTime(DateTimeParserError::Bound { constraint, .. }))
+        | Err(Refusal::Span(SpanParserError::Bound { constraint, .. }))
+        | Err(Refusal::Span(SpanParserError::Length { constraint, .. })) => {
             Said::Constraint(constraint_name(constraint))
         }
-        Err(Refusal::DateTime(other)) => panic!("{other:?} is no refusal of the suite"),
-        Err(Refusal::Span(other)) => panic!("{other:?} is no refusal of the suite"),
+        Err(Refusal::DateTime(DateTimeParserError::FractionDigits { .. }))
+        | Err(Refusal::Span(SpanParserError::FractionDigits { .. })) => {
+            Said::Constraint("fraction_digits")
+        }
+        Err(Refusal::DateTime(other)) => panic!("{other:?} is no refusal of a read"),
+        Err(Refusal::Span(other)) => panic!("{other:?} is no refusal of a read"),
     }
 }
 
@@ -1392,7 +1632,6 @@ fn constraint_name(constraint: Constraint) -> &'static str {
     match constraint {
         Constraint::MinLength => "min_length",
         Constraint::MaxLength => "max_length",
-        Constraint::FractionDigits => "fraction_digits",
         Constraint::Min => "min",
         Constraint::ExclusiveMin => "exclusive_min",
         Constraint::Max => "max",

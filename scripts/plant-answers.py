@@ -67,6 +67,8 @@ def has_array(value) -> bool:
 
 def runs(case) -> bool:
     """Whether the reader runs the case: it is none that the port declares it lacks."""
+    if case.get("format") not in FORMATS:
+        return False
     if has_array(case):
         return False
     return not ("value" in case and "refused" in case)
@@ -243,7 +245,7 @@ def answers(loaded, tools):
             mend_options,
         )
     plant(
-        "options that make a parser, said to make none",
+        "options that make a format, said to make none",
         lambda c: accepted(c) and c.get("options") and "input" in c,
         lambda c: (c.pop("accepted"), c.pop("written"), c.pop("input"), c.__setitem__("refused", {"options": True})),
     )

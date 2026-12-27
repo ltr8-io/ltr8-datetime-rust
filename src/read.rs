@@ -1,5 +1,5 @@
 //! The judging of a text, in one pass over its octets. Nothing here is given a length to judge by:
-//! the length of a duration's or a period's text is judged by the parser, before any octet is read
+//! the length of a duration's or a period's text is judged by the format, before any octet is read
 //! here, and counted in code points where its length in octets does not settle it.
 //!
 //! A character beyond ASCII is never decoded. Each of its octets is beyond ASCII, so none matches
@@ -469,17 +469,4 @@ pub(crate) fn period(text: &[u8]) -> Result<Period, SpanFault> {
             sum.past.unwrap_or(0),
         )),
     }
-}
-
-// The readers of the types that have no reading of `Z`, in the shape a parser of every type takes.
-pub(crate) fn date_of(text: &[u8], _: ZReading) -> Result<Date, DateTimeFault> {
-    date(text)
-}
-
-pub(crate) fn duration_of(text: &[u8], _: ZReading) -> Result<Duration, SpanFault> {
-    duration(text)
-}
-
-pub(crate) fn period_of(text: &[u8], _: ZReading) -> Result<Period, SpanFault> {
-    period(text)
 }
