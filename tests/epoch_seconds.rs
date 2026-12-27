@@ -2,8 +2,8 @@
 //! index or its bound, its options' checks at build, and the conversion of a count to a date-time.
 
 use ltr8_datetime::{
-    Constraint, DateTimeBound, DateTimeParserError, DateTimeReason, EpochSecondsFormat,
-    OffsetDateTime, OffsetDateTimeFormat, RangeError,
+    Constraint, DateTimeBound, DateTimeFormat, DateTimeParserError, DateTimeReason,
+    EpochSecondsFormat, OffsetDateTime, RangeError,
 };
 
 /// That an answer is the refusal named, every field compared whole: a program cannot make a
@@ -602,7 +602,7 @@ fn a_count_converts_to_a_date_time_of_the_unknown_offset() {
             i128::from(seconds) * 1_000_000_000
         );
         let mut written = String::new();
-        OffsetDateTimeFormat::STANDARD
+        DateTimeFormat::STANDARD
             .write(&mut written, date_time)
             .unwrap();
         assert_eq!(written, text);

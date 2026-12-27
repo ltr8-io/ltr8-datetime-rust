@@ -33,12 +33,12 @@ ltr8-datetime = "1.0"
 ```rust
 use ltr8_datetime::{
     Constraint, Date, DateFormat, DateTimeParserError, DateTimeReason, DurationFormat,
-    OffsetDateTimeFormat, PeriodFormat, SpanParserError, ZReading,
+    DateTimeFormat, PeriodFormat, SpanParserError, ZReading,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A date-time is read to its fields. The offset is kept as written, in minutes.
-    let format = OffsetDateTimeFormat::STANDARD;
+    let format = DateTimeFormat::STANDARD;
     let moment = format.read("2026-12-15T09:30:00.25+10:00")?;
     assert_eq!(moment.date(), Date::new(2026, 12, 15)?);
     assert_eq!(moment.time().nanosecond(), 250_000_000);
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_ne!(unknown, format.read("2026-12-15T09:30:00+00:00")?);
     // RFC 3339 as first written reads `Z` as a known 0, and a format can be told to. Its write is
     // under the same reading, and gives back what the text said.
-    let first = OffsetDateTimeFormat::builder().z_reading(ZReading::Rfc3339).build()?;
+    let first = DateTimeFormat::builder().z_reading(ZReading::Rfc3339).build()?;
     let known = first.read("2026-12-15T09:30:00Z")?;
     assert!(!known.time().unknown_offset());
     let mut text = String::new();
@@ -140,7 +140,7 @@ The library's error is the refusal. A caller that wants an error of its own, hol
 it at the call with `map_err`, or with `?` and a `From` of its own:
 
 ```rust
-use ltr8_datetime::{DateTimeParserError, OffsetDateTime, OffsetDateTimeFormat};
+use ltr8_datetime::{DateTimeParserError, OffsetDateTime, DateTimeFormat};
 
 #[derive(Debug)]
 struct FieldError {
@@ -150,7 +150,7 @@ struct FieldError {
 }
 
 fn moment(field: &'static str, text: &str) -> Result<OffsetDateTime, FieldError> {
-    OffsetDateTimeFormat::STANDARD
+    DateTimeFormat::STANDARD
         .read(text)
         .map_err(|error| FieldError { field, text: text.to_owned(), error })
 }
@@ -164,12 +164,14 @@ fn main() {
 
 ## The formats
 
-`DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat`, `PeriodFormat` and
-`EpochSecondsFormat` each read one type and write it, under one set of options. A format is a small
-`Copy` value of its options, `STANDARD` is the one of no option and the `Default`, and `builder()`
-gives a builder whose setters and `build()` are `const`, so a `static` holds a format of any
-options. Each accessor answers the option in force, a default included: `max_length()` is 64 where
-none was given, and two formats of the same options in force are equal.
+`DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat` and
+`EpochSecondsFormat` each read one type and write it, under one set of options. A format is named
+after the hub's name for what it reads, the same in every language: `TimeFormat` reads an
+`OffsetTime`, and `DateTimeFormat` an `OffsetDateTime`. A format is a small `Copy` value of its
+options, `STANDARD` is the one of no option and the `Default`, and `builder()` gives a builder whose
+setters and `build()` are `const`, so a `static` holds a format of any options. Each accessor
+answers the option in force, a default included: `max_length()` is 64 where none was given, and two
+formats of the same options in force are equal.
 
 | Call | What it does |
 |---|---|
@@ -211,7 +213,7 @@ under `Rfc9557`, held to no option, and `FromStr` is the read of `STANDARD`.
 | `Period` | A signed number of months, a whole `i32`. `from_months(n)`, `months()`, `Ord` |
 | `OffsetDateTime::from_epoch_seconds(seconds)` | The date-time of a count of seconds, at the unknown offset, in the years 0000 to 9999, or `RangeError::Year` |
 | `FromStr`, `Display` | On each of the five: the read of the standard format, and the one text of a value |
-| `DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat`, `PeriodFormat`, each with `STANDARD`, `builder()` and a `...FormatBuilder` | A reader and writer with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a time and a date-time `z_reading`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
+| `DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat`, each with `STANDARD`, `builder()` and a `...FormatBuilder` | A reader and writer with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a time and a date-time `z_reading`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
 | `EpochSecondsFormat`, with `STANDARD`, `builder()` and an `EpochSecondsFormatBuilder` | A reader and writer of a count of seconds, an `i64`, with the options `allow_leading_zeros`, `max_digits`, `min_length`, `max_length` and the four bounds, each an `i64` |
 | `Sink` | What a write appends to: `String` or `Vec<u8>`, and nothing else |
 | `DateTimeParserError`, `SpanParserError`, `DateTimeReason`, `SpanReason`, `Constraint`, `DateTimeBound`, `SpanBound`, `Limit`, `RangeError`, `BuildError` | Why a text or a value is refused, which option is broken and its bound, which limit is passed, why a value cannot be made, and why options make no format |
@@ -235,7 +237,7 @@ The parsers and the values' reads are gone; each is a call on a format.
 |---|---|
 | `Date::parse(text)`, and the same of `OffsetTime`, `OffsetDateTime`, `Duration` and `Period` | `DateFormat::STANDARD.read(text)`, and so on; `FromStr` stays, and is that read |
 | `Date::is_valid(text)`, and the same of the four others | `DateFormat::STANDARD.is_valid(text)`, and so on |
-| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser` and their `...ParserBuilder` | `DateFormat`, `OffsetTimeFormat`, `OffsetDateTimeFormat`, `DurationFormat`, `PeriodFormat` and their `...FormatBuilder` |
+| `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser`, `PeriodParser` and their `...ParserBuilder` | `DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat` and their `...FormatBuilder` |
 | `XParser::ANY` | `XFormat::STANDARD` |
 | `parser.parse(text)`, `parser.is_valid(text)` | `format.read(text)`, `format.is_valid(text)` |
 | `parser.violation(&value)` | `format.is_writable(value)`, and the error of `format.write(sink, value)`, which names the option |

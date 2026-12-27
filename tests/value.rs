@@ -8,8 +8,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use ltr8_datetime::{
-    Date, DateFormat, Duration, DurationFormat, OffsetDateTime, OffsetDateTimeFormat, OffsetTime,
-    OffsetTimeFormat, Period, PeriodFormat, RangeError,
+    Date, DateFormat, DateTimeFormat, Duration, DurationFormat, OffsetDateTime, OffsetTime, Period,
+    PeriodFormat, RangeError, TimeFormat,
 };
 use random::Random;
 
@@ -20,11 +20,11 @@ fn hash_of<T: Hash>(value: &T) -> u64 {
 }
 
 fn time(text: &str) -> OffsetTime {
-    OffsetTimeFormat::STANDARD.read(text).unwrap()
+    TimeFormat::STANDARD.read(text).unwrap()
 }
 
 fn date_time(text: &str) -> OffsetDateTime {
-    OffsetDateTimeFormat::STANDARD.read(text).unwrap()
+    DateTimeFormat::STANDARD.read(text).unwrap()
 }
 
 #[test]
@@ -162,16 +162,10 @@ fn a_value_holds_the_fields_it_was_made_of_and_reads_back_from_its_text() {
         assert_eq!(value.nanosecond(), nanosecond);
         assert_eq!(value.offset_minutes(), offset);
         assert_eq!(value.unknown_offset(), unknown);
-        assert_eq!(
-            OffsetTimeFormat::STANDARD.read(&value.to_string()),
-            Ok(value)
-        );
+        assert_eq!(TimeFormat::STANDARD.read(&value.to_string()), Ok(value));
         let both = OffsetDateTime::new(date, value);
         assert_eq!((both.date(), both.time()), (date, value));
-        assert_eq!(
-            OffsetDateTimeFormat::STANDARD.read(&both.to_string()),
-            Ok(both)
-        );
+        assert_eq!(DateTimeFormat::STANDARD.read(&both.to_string()), Ok(both));
         assert_eq!(both.to_string(), format!("{date}T{value}"));
     }
 }

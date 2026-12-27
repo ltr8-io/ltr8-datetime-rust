@@ -182,9 +182,9 @@ pub enum Limit {
 pub enum DateTimeBound {
     /// A bound of a [`DateFormat`](crate::DateFormat).
     Date(Date),
-    /// A bound of an [`OffsetTimeFormat`](crate::OffsetTimeFormat).
+    /// A bound of a [`TimeFormat`](crate::TimeFormat).
     Time(OffsetTime),
-    /// A bound of an [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat).
+    /// A bound of a [`DateTimeFormat`](crate::DateTimeFormat).
     DateTime(OffsetDateTime),
     /// A bound of an [`EpochSecondsFormat`](crate::EpochSecondsFormat), a count of seconds.
     EpochSeconds(i64),
@@ -205,8 +205,8 @@ pub enum SpanBound {
 
 /// A text refused, or a text or a value that a format's options refuse, of a date, a time, a
 /// date-time or a count of seconds: what every read and write of a
-/// [`DateFormat`](crate::DateFormat), an [`OffsetTimeFormat`](crate::OffsetTimeFormat), an
-/// [`OffsetDateTimeFormat`](crate::OffsetDateTimeFormat) and an
+/// [`DateFormat`](crate::DateFormat), a [`TimeFormat`](crate::TimeFormat), a
+/// [`DateTimeFormat`](crate::DateTimeFormat) and an
 /// [`EpochSecondsFormat`](crate::EpochSecondsFormat) answers when it refuses.
 ///
 /// It holds nothing of the text or of the value read or written, so it is safe to log: a reason
@@ -496,7 +496,12 @@ fn length_message(
         Constraint::MinLength => "shorter than min_length",
         _ => "longer than max_length",
     };
-    write!(f, "the text is {count} code points, {than}, {bound}")
+    let points = if count == 1 {
+        "code point"
+    } else {
+        "code points"
+    };
+    write!(f, "the text is {count} {points}, {than}, {bound}")
 }
 
 fn bound_message(

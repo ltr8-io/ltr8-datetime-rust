@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ltr8_datetime::{
-    BuildError, Constraint, Date, DateFormat, DateTimeParserError, DateTimeReason, Duration,
-    DurationFormat, EpochSecondsFormat, Limit, OffsetDateTime, OffsetDateTimeFormat, OffsetTime,
-    OffsetTimeFormat, Period, PeriodFormat, RangeError, SpanParserError, SpanReason, ZReading,
+    BuildError, Constraint, Date, DateFormat, DateTimeFormat, DateTimeParserError, DateTimeReason,
+    Duration, DurationFormat, EpochSecondsFormat, Limit, OffsetDateTime, OffsetTime, Period,
+    PeriodFormat, RangeError, SpanParserError, SpanReason, TimeFormat, ZReading,
 };
 use serde_json::{Map, Value, json};
 use suite::{Answer, Asked, Case};
@@ -178,8 +178,8 @@ struct Options {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Fmt {
     Date(DateFormat),
-    Time(OffsetTimeFormat),
-    DateTime(OffsetDateTimeFormat),
+    Time(TimeFormat),
+    DateTime(DateTimeFormat),
     Duration(DurationFormat),
     Period(PeriodFormat),
     EpochSeconds(EpochSecondsFormat),
@@ -990,7 +990,7 @@ fn date_time_asks(seconds: i64, stated: &Value) -> Result<(), String> {
         Some(Value::String(text)) => {
             let date_time = converted.map_err(|error| format!("no date-time: {error:?}"))?;
             let mut written = String::new();
-            OffsetDateTimeFormat::STANDARD
+            DateTimeFormat::STANDARD
                 .write(&mut written, date_time)
                 .map_err(|error| format!("the date-time is not written: {error:?}"))?;
             if written == *text {
@@ -1385,8 +1385,8 @@ fn make(format: &str, options: &Map<String, Value>) -> Result<Made, String> {
 fn bound(format: &str, text: &str) -> Result<Val, String> {
     let permissive = match format {
         "date" => Fmt::Date(DateFormat::STANDARD),
-        "time" => Fmt::Time(OffsetTimeFormat::STANDARD),
-        "date-time" => Fmt::DateTime(OffsetDateTimeFormat::STANDARD),
+        "time" => Fmt::Time(TimeFormat::STANDARD),
+        "date-time" => Fmt::DateTime(DateTimeFormat::STANDARD),
         "duration" => Fmt::Duration(
             DurationFormat::builder()
                 .max_length(512)
@@ -1467,13 +1467,13 @@ fn format_of(format: &str, options: &Options) -> Result<Result<Fmt, BuildError>,
             builder.build().map(Fmt::Date)
         }
         "time" => {
-            let mut builder = build!(OffsetTimeFormat::builder(), Val::Time);
+            let mut builder = build!(TimeFormat::builder(), Val::Time);
             digits!(builder);
             z!(builder);
             builder.build().map(Fmt::Time)
         }
         "date-time" => {
-            let mut builder = build!(OffsetDateTimeFormat::builder(), Val::DateTime);
+            let mut builder = build!(DateTimeFormat::builder(), Val::DateTime);
             digits!(builder);
             z!(builder);
             builder.build().map(Fmt::DateTime)
@@ -1531,8 +1531,8 @@ impl Fmt {
     fn standard(format: &str) -> Fmt {
         match format {
             "date" => Fmt::Date(DateFormat::STANDARD),
-            "time" => Fmt::Time(OffsetTimeFormat::STANDARD),
-            "date-time" => Fmt::DateTime(OffsetDateTimeFormat::STANDARD),
+            "time" => Fmt::Time(TimeFormat::STANDARD),
+            "date-time" => Fmt::DateTime(DateTimeFormat::STANDARD),
             "duration" => Fmt::Duration(DurationFormat::STANDARD),
             "epoch-seconds" => Fmt::EpochSeconds(EpochSecondsFormat::STANDARD),
             _ => Fmt::Period(PeriodFormat::STANDARD),
@@ -1542,8 +1542,8 @@ impl Fmt {
     fn default_of(format: &str) -> Fmt {
         match format {
             "date" => Fmt::Date(DateFormat::default()),
-            "time" => Fmt::Time(OffsetTimeFormat::default()),
-            "date-time" => Fmt::DateTime(OffsetDateTimeFormat::default()),
+            "time" => Fmt::Time(TimeFormat::default()),
+            "date-time" => Fmt::DateTime(DateTimeFormat::default()),
             "duration" => Fmt::Duration(DurationFormat::default()),
             "epoch-seconds" => Fmt::EpochSeconds(EpochSecondsFormat::default()),
             _ => Fmt::Period(PeriodFormat::default()),
@@ -1561,13 +1561,13 @@ impl Fmt {
         match value {
             Val::Date(_) => Fmt::Date(DateFormat::STANDARD),
             Val::Time(_) => Fmt::Time(
-                OffsetTimeFormat::builder()
+                TimeFormat::builder()
                     .z_reading(z_reading)
                     .build()
                     .expect("a format of one option"),
             ),
             Val::DateTime(_) => Fmt::DateTime(
-                OffsetDateTimeFormat::builder()
+                DateTimeFormat::builder()
                     .z_reading(z_reading)
                     .build()
                     .expect("a format of one option"),

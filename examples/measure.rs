@@ -28,8 +28,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use ltr8_datetime::{
-    DateFormat, DurationFormat, EpochSecondsFormat, OffsetDateTime, OffsetDateTimeFormat,
-    OffsetTimeFormat, PeriodFormat,
+    DateFormat, DateTimeFormat, DurationFormat, EpochSecondsFormat, OffsetDateTime, PeriodFormat,
+    TimeFormat,
 };
 
 fn main() {
@@ -62,7 +62,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetTimeFormat::STANDARD.read(text),
+                || TimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -71,7 +71,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetDateTimeFormat::STANDARD.read(text),
+                || DateTimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -80,7 +80,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetDateTimeFormat::STANDARD.read(text),
+                || DateTimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -178,7 +178,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetDateTimeFormat::STANDARD.read(text),
+                || DateTimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -228,7 +228,7 @@ fn main() {
             )
         }
         "write-date-time" => {
-            let value = OffsetDateTimeFormat::STANDARD
+            let value = DateTimeFormat::STANDARD
                 .read("2026-12-31T23:59:59.999999999+23:59")
                 .unwrap();
             run(
@@ -236,9 +236,7 @@ fn main() {
                 2_000_000,
                 || {
                     out.clear();
-                    OffsetDateTimeFormat::STANDARD
-                        .write(&mut out, value)
-                        .unwrap();
+                    DateTimeFormat::STANDARD.write(&mut out, value).unwrap();
                     out.len()
                 },
                 |a| format!("{a} octets"),
@@ -273,7 +271,7 @@ fn main() {
             )
         }
         "instant" => {
-            let value = OffsetDateTimeFormat::STANDARD
+            let value = DateTimeFormat::STANDARD
                 .read("2026-12-31T23:59:59.999999999+23:59")
                 .unwrap();
             run(

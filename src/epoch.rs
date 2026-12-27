@@ -83,7 +83,8 @@ enum Fault {
 /// let mut text = String::new();
 /// format.write(&mut text, 1_798_761_600)?;
 /// assert_eq!(text, "1798761600");
-/// assert_eq!(OffsetDateTime::from_epoch_seconds(1_798_761_600)?.to_string(), "2027-01-01T00:00:00Z");
+/// let date_time = OffsetDateTime::from_epoch_seconds(1_798_761_600)?;
+/// assert_eq!(date_time.to_string(), "2027-01-01T00:00:00Z");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

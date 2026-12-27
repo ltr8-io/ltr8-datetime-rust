@@ -3,8 +3,8 @@
 //! a range of a larger text and with a fault before it.
 
 use ltr8_datetime::{
-    DateFormat, DateTimeParserError, DateTimeReason, DurationFormat, OffsetDateTimeFormat,
-    OffsetTimeFormat, PeriodFormat, SpanParserError, SpanReason,
+    DateFormat, DateTimeFormat, DateTimeParserError, DateTimeReason, DurationFormat, PeriodFormat,
+    SpanParserError, SpanReason, TimeFormat,
 };
 
 /// The reason and the index of a refusal of any of the five, by their names.
@@ -70,10 +70,10 @@ fn read_date(text: &[u8]) -> Option<(&'static str, usize)> {
     refusal(DateFormat::STANDARD.read(text))
 }
 fn read_time(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(OffsetTimeFormat::STANDARD.read(text))
+    refusal(TimeFormat::STANDARD.read(text))
 }
 fn read_date_time(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(OffsetDateTimeFormat::STANDARD.read(text))
+    refusal(DateTimeFormat::STANDARD.read(text))
 }
 fn read_duration(text: &[u8]) -> Option<(&'static str, usize)> {
     refusal(DurationFormat::STANDARD.read(text))

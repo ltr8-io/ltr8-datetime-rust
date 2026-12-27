@@ -815,16 +815,16 @@ a_format! {
     /// lower bound is after the upper, or at it where either is exclusive.
     ///
     /// ```
-    /// use ltr8_datetime::{OffsetTimeFormat, ZReading};
+    /// use ltr8_datetime::{TimeFormat, ZReading};
     ///
-    /// let rfc3339 = OffsetTimeFormat::builder().z_reading(ZReading::Rfc3339).build()?;
-    /// let time = OffsetTimeFormat::STANDARD.read("10:00:00Z")?;
+    /// let rfc3339 = TimeFormat::builder().z_reading(ZReading::Rfc3339).build()?;
+    /// let time = TimeFormat::STANDARD.read("10:00:00Z")?;
     /// let mut text = String::new();
     /// rfc3339.write(&mut text, time)?;
     /// assert_eq!(text, "10:00:00-00:00");
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
-    OffsetTimeFormat, OffsetTimeFormatBuilder, OffsetTime, DateTimeParserError, false, "time"
+    TimeFormat, TimeFormatBuilder, OffsetTime, DateTimeParserError, false, "time"
 }
 
 a_format! {
@@ -840,18 +840,18 @@ a_format! {
     ///
     /// A date-time is compared by its instant, which is [`OffsetDateTime::cmp_instant`]. The
     /// options on the value are judged once the text is a date-time, in the order of the table.
-    /// Options make no format in the cases that [`OffsetTimeFormat`] lists.
+    /// Options make no format in the cases that [`TimeFormat`] lists.
     ///
     /// ```
-    /// use ltr8_datetime::OffsetDateTimeFormat;
+    /// use ltr8_datetime::DateTimeFormat;
     ///
-    /// let moment = OffsetDateTimeFormat::STANDARD.read("2026-12-15t09:30:00.50z")?;
+    /// let moment = DateTimeFormat::STANDARD.read("2026-12-15t09:30:00.50z")?;
     /// let mut text = String::new();
-    /// OffsetDateTimeFormat::STANDARD.write(&mut text, moment)?;
+    /// DateTimeFormat::STANDARD.write(&mut text, moment)?;
     /// assert_eq!(text, "2026-12-15T09:30:00.5Z");
     /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
     /// ```
-    OffsetDateTimeFormat, OffsetDateTimeFormatBuilder, OffsetDateTime, DateTimeParserError, false,
+    DateTimeFormat, DateTimeFormatBuilder, OffsetDateTime, DateTimeParserError, false,
     "date-time"
 }
 
@@ -983,7 +983,7 @@ impl DateFormatBuilder {
     bound_setters!(Date, "a date");
 }
 
-impl OffsetTimeFormat {
+impl TimeFormat {
     fraction_digits_members!(format);
     z_reading_members!(format);
 
@@ -1071,18 +1071,18 @@ impl OffsetTimeFormat {
     }
 }
 
-impl OffsetTimeFormatBuilder {
+impl TimeFormatBuilder {
     bound_setters!(OffsetTime, "a time");
     fraction_digits_members!(builder);
     z_reading_members!(builder);
 }
 
-impl OffsetDateTimeFormat {
+impl DateTimeFormat {
     fraction_digits_members!(format);
     z_reading_members!(format);
 
     /// Reads the text, and hands the date-time's parts to `value`: the date's year, month and day,
-    /// then the time's parts, as [`OffsetTimeFormat::read_value`] hands them. `value` is called
+    /// then the time's parts, as [`TimeFormat::read_value`] hands them. `value` is called
     /// once, after the whole text is judged, and never for a text refused.
     ///
     /// # Errors
@@ -1181,7 +1181,7 @@ impl OffsetDateTimeFormat {
     }
 }
 
-impl OffsetDateTimeFormatBuilder {
+impl DateTimeFormatBuilder {
     bound_setters!(OffsetDateTime, "a date-time");
     fraction_digits_members!(builder);
     z_reading_members!(builder);
