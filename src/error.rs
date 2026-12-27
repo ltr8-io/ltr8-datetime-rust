@@ -472,7 +472,12 @@ fn length_message(
         Constraint::MinLength => "shorter than min_length",
         _ => "longer than max_length",
     };
-    write!(f, "the text is {count} code points, {than}, {bound}")
+    let points = if count == 1 {
+        "code point"
+    } else {
+        "code points"
+    };
+    write!(f, "the text is {count} {points}, {than}, {bound}")
 }
 
 fn bound_message(

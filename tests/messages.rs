@@ -245,6 +245,17 @@ fn a_refusal_of_an_option_names_it_and_holds_no_value() {
             "Length { constraint: MinLength, count: 4, bound: 20 }",
         ),
         (
+            // A count of one is in the singular.
+            PeriodFormat::builder()
+                .min_length(2)
+                .build()
+                .unwrap()
+                .read("P")
+                .err(),
+            "the text is 1 code point, shorter than min_length, 2",
+            "Length { constraint: MinLength, count: 1, bound: 2 }",
+        ),
+        (
             DurationFormat::STANDARD.read(&"0".repeat(65)).err(),
             "the text is 65 code points, longer than max_length, 64",
             "Length { constraint: MaxLength, count: 65, bound: 64 }",
