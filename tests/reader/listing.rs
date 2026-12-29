@@ -322,6 +322,32 @@ fn writer_limits_faults(hub: &Hub) -> Vec<String> {
     faults
 }
 
+/// Each writer's reason the adapter gives by the syntax refusal is a writer's reason of the
+/// format, and one a case refuses a write of the format with.
+pub fn writer_syntax_faults(hub: &Hub) -> Vec<String> {
+    let mut faults = Vec::new();
+    for f in &hub.adapter.formats {
+        let name = f.name();
+        let facts = hub.facts(name);
+        for reason in f.writer_syntax() {
+            if !facts.writer_reasons.contains(*reason) {
+                faults.push(format!(
+                    "the adapter gives {reason} of {name} by its syntax refusal, and it is no \
+                     writer's reason of {name}"
+                ));
+            } else if !hub.cases().any(|c| {
+                c.format == name && c.value.is_some() && c.refused_str("reason") == Some(*reason)
+            }) {
+                faults.push(format!(
+                    "the adapter gives {reason} of {name} by its syntax refusal, and no case \
+                     refuses a write of {name} with it"
+                ));
+            }
+        }
+    }
+    faults
+}
+
 fn sections_faults(hub: &Hub) -> Vec<String> {
     let mut faults = Vec::new();
     let Some(readme) = &hub.readme else {
