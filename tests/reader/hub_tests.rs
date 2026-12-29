@@ -974,7 +974,7 @@ fn bound_to(p: &mut Port, to: Option<Value>) {
 }
 
 /// Each plant of a figure of a refusal, each one-sided, so that a hold of one side alone fails.
-const REFUSAL_PLANTS: [(&str, fn(&mut Port)); 18] = [
+const REFUSAL_PLANTS: [(&str, fn(&mut Port)); 19] = [
     ("the kind", |p| {
         p.said.kind = if p.said.kind == Kind::Syntax {
             Kind::Constraint
@@ -1039,6 +1039,11 @@ const REFUSAL_PLANTS: [(&str, fn(&mut Port)); 18] = [
             Some(to) => bound_to(p, Some(Value::from(to))),
             None if p.said.bound.is_some() => p.said.bound = Some(Value::from("planted")),
             None => {}
+        }
+    }),
+    ("the bound of a length taken, and its field", |p| {
+        if p.said.name.ends_with("_length") && p.said.bound.is_some() {
+            bound_to(p, None);
         }
     }),
     ("a bound added where none is", |p| {

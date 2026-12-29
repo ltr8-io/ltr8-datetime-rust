@@ -801,8 +801,8 @@ pub fn every_kind_of_asks_takes_each_form_of_call() {
 }
 
 /// A variant of the port's own that stands for a name its `Debug` spells not passes where its
-/// row says so; the row unsaid, a row of two names, two rows of one name, and a variant the
-/// source has not are each a fault.
+/// row says so; the row unsaid, a row of two names, two rows of one name, a variant the source
+/// has not, and a row of another kind than the refusal's are each a fault.
 pub fn a_variant_that_stands_for_a_name_is_held_one_to_one() {
     let hub = MadeUpHub::new(None);
     let faults_of = |change: fn(&mut Vec<super::adapter::Refusal>)| {
@@ -845,6 +845,10 @@ pub fn a_variant_that_stands_for_a_name_is_held_one_to_one() {
         (
             |rows| stands(rows).variant = "Nowhere",
             "the source has no Nowhere",
+        ),
+        (
+            |rows| stands(rows).kind = super::adapter::Kind::Constraint,
+            "and states it of",
         ),
     ];
     for (change, words) in words {
