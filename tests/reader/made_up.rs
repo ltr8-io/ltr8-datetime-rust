@@ -417,6 +417,23 @@ pub fn letters_more_than_of_no_text() -> Box<dyn Asks> {
     Box::new(f)
 }
 
+/// `digit-free` written by text: the value of each case's input written again by the value's own
+/// writer, which no option bounds.
+pub fn digit_free_by_text() -> Box<dyn Asks> {
+    let mut l = listing(&[], &["DIGIT"]);
+    l.value = Some(text_shape);
+    l.writes = true;
+    l.writes_by_text = true;
+    let mut f = Format::new("digit-free", l, made, text_of, text_fields);
+    let read = asks!(read_str, text_fields => |f, t| digit_free(t).map(str::to_string));
+    f.reads.push(read.counting(Unit::Utf16));
+    f.writes.push(asks!(shown => |v| String::clone(v)));
+    f.refusals = refusals();
+    f.reaches = vec!["Reason"];
+    f.value_figures = Some(digit_of);
+    Box::new(f)
+}
+
 /// The octet format with the value's own writer, which is asked of no value case.
 pub fn octet_shown() -> Box<dyn Asks> {
     let mut l = listing(&[], &["NOT_DIGIT", "ABOVE_255"]);

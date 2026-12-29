@@ -13,7 +13,7 @@ use super::runner::{Run, Test, asked};
 use super::suite::{Plant, open_hub_at, pin_in};
 
 /// Every test of the reader's own, by its name.
-pub const TESTS: [Test; 28] = [
+pub const TESTS: [Test; 29] = [
     own(
         "a_format_of_no_entry_fails_unless_a_declaration_skips_it",
         a_format_of_no_entry_fails_unless_a_declaration_skips_it,
@@ -33,6 +33,10 @@ pub const TESTS: [Test; 28] = [
     own(
         "a_case_that_asks_the_port_nothing_passes_not",
         a_case_that_asks_the_port_nothing_passes_not,
+    ),
+    own(
+        "the_value_s_own_writer_is_held_to_no_refusal_of_a_text",
+        the_value_s_own_writer_is_held_to_no_refusal_of_a_text,
     ),
     own(
         "the_standard_format_is_asked_and_not_unasked",
@@ -1402,4 +1406,35 @@ pub fn the_standard_format_is_asked_and_not_unasked() {
             "the standard named unasked {unasked}: {faults:?}"
         );
     }
+}
+
+/// A format written by text asks the value's own writer of each text it reads, and holds it to
+/// no refusal, which only the format gives: the refused texts of `digit-free` pass, and the
+/// writer is declined of them.
+pub fn the_value_s_own_writer_is_held_to_no_refusal_of_a_text() {
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "digit-free");
+    adapter.formats.push(made_up::digit_free_by_text());
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let line = run::run(&opened, false);
+    assert!(
+        line.failed.is_empty(),
+        "a text written by text: {}",
+        line.text()
+    );
+    assert!(
+        line.asked
+            .keys()
+            .any(|k| k.starts_with("digit-free: declined by clone: ")),
+        "the writer was not declined of a refused text: {:?}",
+        line.asked
+    );
+    assert!(
+        line.asked
+            .keys()
+            .any(|k| k.starts_with("digit-free: clone(")),
+        "the writer was asked of no text: {:?}",
+        line.asked
+    );
 }

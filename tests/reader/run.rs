@@ -142,6 +142,7 @@ fn judged_strictly(hub: &Hub, case: &Case) -> Option<Vec<String>> {
         .iter()
         .any(|w| name.contains(w))
             && !name.ends_with(super::judge::OF_VALUE)
+            && !name.ends_with(super::judge::OF_REFUSAL)
     });
     // A case of which the reader asks nothing, as one another declaration skips as well, one
     // the port cannot be asked, as of a value its types cannot make, and one of a format the port

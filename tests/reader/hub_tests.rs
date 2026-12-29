@@ -1399,7 +1399,7 @@ pub fn quiet_plants(adapter: &Adapter, hub: &mut Hub) -> Option<(usize, Vec<Stri
         cases.sort_by_key(|at| all[*at].refused.is_none());
         let mut failed = false;
         for at in &cases {
-            failed = !run::judged(&hub, all[*at]).is_empty();
+            failed = !run::judged(hub, all[*at]).is_empty();
             if fired.get() {
                 break;
             }
