@@ -27,7 +27,7 @@ impl Tally {
 
 /// The names the run notes that no shape asks: how the words of each refusal were held.
 pub fn run_alone(name: &str) -> bool {
-    NOTES.iter().any(|(end, _)| name.ends_with(end))
+    NOTES.iter().any(|(end, _)| name.ends_with(end)) || name.contains(super::judge::STEP_REFUSED)
 }
 
 /// The words of a panic.
@@ -143,6 +143,7 @@ fn judged_strictly(hub: &Hub, case: &Case) -> Option<Vec<String>> {
         .any(|w| name.contains(w))
             && !name.ends_with(super::judge::OF_VALUE)
             && !name.ends_with(super::judge::OF_REFUSAL)
+            && !name.ends_with(super::judge::OF_BOUNDS)
     });
     // A case of which the reader asks nothing, as one another declaration skips as well, one
     // the port cannot be asked, as of a value its types cannot make, and one of a format the port
@@ -467,6 +468,8 @@ pub fn run_asking(hub: &Hub, whole: bool) -> (Line, BTreeMap<String, Vec<usize>>
         }
         line.faults.extend(figure_faults(&adapter.counts, &line));
         line.faults.extend(section_faults(adapter, &line));
+        line.faults.extend(standard_faults(adapter, &line));
+        line.faults.extend(step_faults(adapter, &line));
         line.faults.extend(super::surface::surface_faults(hub));
     }
     line.notes = notes(hub, &line);
@@ -488,6 +491,53 @@ pub fn section_faults(adapter: &Adapter, line: &Line) -> Vec<String> {
                     ));
                 }
             }
+        }
+    }
+    faults
+}
+
+/// Each step before the factory the adapter states a refusal of, that refused no case's options.
+pub fn step_faults(adapter: &Adapter, line: &Line) -> Vec<String> {
+    let mut faults = Vec::new();
+    for f in &adapter.formats {
+        for (step, ty) in f.step_refusals() {
+            let name = format!("{}: {}{step}", f.name(), super::judge::STEP_REFUSED);
+            if line.asked.get(&name).is_none_or(|n| *n == 0) {
+                faults.push(format!(
+                    "the adapter states {ty} of the step {step} of {}, and no case's options \
+                     were refused at it",
+                    f.name()
+                ));
+            }
+        }
+    }
+    faults
+}
+
+/// Where a format's standard, the format of no option, is asked other than the adapter states:
+/// one stated is reached by a case of no option, or named unasked with a cause, and not both.
+pub fn standard_faults(adapter: &Adapter, line: &Line) -> Vec<String> {
+    let mut faults = Vec::new();
+    for f in &adapter.formats {
+        let Some(name) = f.standard_name() else {
+            continue;
+        };
+        let reached = line
+            .asked
+            .get(&format!("{}: {name}", f.name()))
+            .is_some_and(|n| *n > 0);
+        let unasked = f.members().1.iter().any(|(n, _)| *n == name);
+        match (reached, unasked) {
+            (false, false) => faults.push(format!(
+                "the adapter states {name} of {}, which no case of no option reaches, and names \
+                 it not unasked",
+                f.name()
+            )),
+            (true, true) => faults.push(format!(
+                "the adapter names {name} of {} unasked, and a case of no option reaches it",
+                f.name()
+            )),
+            _ => {}
         }
     }
     faults
@@ -705,6 +755,12 @@ pub fn notes(hub: &Hub, line: &Line) -> Vec<String> {
         claimed.push(format!(
             "NOT HELD: the Debug of {name} is written by hand, so no hold reaches a field it \
              leaves out: {why}"
+        ));
+    }
+    for name in &super::surface::surface(adapter.source).shared_exports {
+        claimed.push(format!(
+            "NOT HELD: two files of the crate export the name {name}, and the exports are held \
+             by name, not by module path: what the run asks of one it counts of each"
         ));
     }
     claimed.push(

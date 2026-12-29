@@ -364,8 +364,13 @@ struct Macro {
 pub struct Surface {
     /// Of each type, its public functions and constants.
     pub members: BTreeMap<String, BTreeSet<String>>,
-    /// The names the crate's root exports.
+    /// The names the crate's root exports, and each public module's through public modules.
+    /// The functions of a `char` parameter, which a read of a text of one character asks.
+    pub takes_char: BTreeSet<String>,
     pub exports: BTreeSet<String>,
+    /// The names that two files of the crate export: the exports are held by name, not by
+    /// module path, so what the run asks of one it counts of each.
+    pub shared_exports: BTreeSet<String>,
     /// The public functions outside any type, each by its name and by each form of a text its
     /// parameters take, as `letters(&str)`.
     pub functions: BTreeSet<String>,
@@ -556,6 +561,7 @@ pub fn surface(roots: &[&str]) -> Surface {
         macros.extend(macros_of(text).0);
     }
     let mut out = Surface::default();
+    let mut outsides: BTreeMap<&Path, String> = BTreeMap::new();
     for (path, text) in &files {
         let (_, spans) = macros_of(text);
         let mut outside = text.clone();
@@ -563,7 +569,22 @@ pub fn surface(roots: &[&str]) -> Surface {
             let blanked = " ".repeat(end + 1 - start);
             outside.replace_range(*start..=*end, &blanked);
         }
+        outsides.insert(path, outside.clone());
         out.functions.extend(items_of(&outside).0);
+        for at in words(&outside, "fn") {
+            let rest = &outside[at + 2..];
+            let name = ident_after(rest, 0);
+            let signature = &rest[..rest.find(['{', ';']).unwrap_or(rest.len())];
+            let spaced = signature.split_whitespace().collect::<Vec<_>>().join(" ");
+            let flat: String = parameters_of(&spaced).split_whitespace().collect();
+            if !name.is_empty()
+                && flat
+                    .split([',', '('])
+                    .any(|p| p.trim_end_matches(')').ends_with(":char"))
+            {
+                out.takes_char.insert(name);
+            }
+        }
         for (target, items, invoked) in impls_of(&outside) {
             let mut all = items;
             all.extend(expand(&macros, &invoked, &mut BTreeSet::new()));
@@ -607,9 +628,6 @@ pub fn surface(roots: &[&str]) -> Surface {
                 }
             }
         }
-        if path.file_name().is_some_and(|n| n == "lib.rs") {
-            out.exports.extend(exports_of(&outside));
-        }
         for kind in ["struct", "enum"] {
             for at in words(text, kind) {
                 let name = ident_after(text, at + kind.len());
@@ -629,6 +647,45 @@ pub fn surface(roots: &[&str]) -> Surface {
                 let name = header.rsplit("Debug for ").next().unwrap_or("");
                 let name = ident_after(name, 0);
                 out.by_hand.insert(short_type(&name).to_string());
+            }
+        }
+    }
+    // The crate's exports: the public items of `lib.rs`, and of each public module through
+    // public modules, by their own names.
+    let mut open: Vec<PathBuf> = files
+        .iter()
+        .filter(|(p, _)| p.file_name().is_some_and(|n| n == "lib.rs"))
+        .map(|(p, _)| p.clone())
+        .collect();
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    while let Some(path) = open.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(outside) = outsides.get(path.as_path()) else {
+            continue;
+        };
+        for name in exports_of(outside) {
+            if !out.exports.insert(name.clone()) {
+                out.shared_exports.insert(name);
+            }
+        }
+        let dir = if path
+            .file_name()
+            .is_some_and(|n| n == "lib.rs" || n == "mod.rs")
+        {
+            path.parent().map(Path::to_path_buf).unwrap_or_default()
+        } else {
+            path.with_extension("")
+        };
+        for name in public_modules(outside) {
+            for file in [
+                dir.join(format!("{name}.rs")),
+                dir.join(&name).join("mod.rs"),
+            ] {
+                if outsides.contains_key(file.as_path()) {
+                    open.push(file);
+                }
             }
         }
     }
@@ -717,10 +774,8 @@ fn strip_attributes(text: &str) -> String {
     out
 }
 
-/// The items `lib.rs` makes public at the crate's root: those outside every brace, so that a
-/// method of an `impl` is a member of its type and no export.
-fn exports_of(text: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
+/// The depth in braces of each byte of a source.
+fn depths(text: &str) -> Vec<usize> {
     let mut depth = vec![0usize; text.len() + 1];
     let mut d = 0usize;
     for (i, b) in text.bytes().enumerate() {
@@ -731,6 +786,14 @@ fn exports_of(text: &str) -> BTreeSet<String> {
             _ => {}
         }
     }
+    depth
+}
+
+/// The items a source makes public at its own root, as `lib.rs` at the crate's: those outside
+/// every brace, so that a method of an `impl` is a member of its type and no export.
+fn exports_of(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let depth = depths(text);
     for at in words(text, "pub") {
         if depth[at] > 0 {
             continue;
@@ -752,6 +815,15 @@ fn exports_of(text: &str) -> BTreeSet<String> {
                 }
             }
         } else {
+            // A function's qualifiers come before `fn`: `pub const fn` is a function.
+            let mut rest = rest;
+            while let Some(after) = ["const ", "unsafe ", "async "]
+                .iter()
+                .find_map(|q| rest.strip_prefix(q).map(str::trim_start))
+                .filter(|a| a.starts_with("fn ") || a.starts_with("unsafe "))
+            {
+                rest = after;
+            }
             for kind in [
                 "struct ", "enum ", "fn ", "const ", "trait ", "type ", "mod ", "static ",
             ] {
@@ -759,6 +831,27 @@ fn exports_of(text: &str) -> BTreeSet<String> {
                     out.insert(ident_after(name, 0));
                 }
             }
+        }
+    }
+    out
+}
+
+/// The modules a source declares public outside every brace, each in a file of its own: `pub mod
+/// name;`.
+fn public_modules(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let depth = depths(text);
+    for at in words(text, "pub") {
+        if depth[at] > 0 {
+            continue;
+        }
+        let Some(rest) = text[at + 3..].trim_start().strip_prefix("mod ") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let name = ident_after(rest, 0);
+        if !name.is_empty() && rest[name.len()..].trim_start().starts_with(';') {
+            out.push(name);
         }
     }
     out
@@ -862,6 +955,15 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                          the crate",
                         f.name()
                     ));
+                } else if surface.functions.contains(name)
+                    || surface.exports.contains(name)
+                    || surface.members.values().any(|m| m.contains(name))
+                {
+                    faults.push(format!(
+                        "the format {} states {name} of {other} the host's, and the crate has an \
+                         item {name}",
+                        f.name()
+                    ));
                 }
             }
             for (other, name) in f.members_of_others() {
@@ -944,7 +1046,13 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                 if f.receiver().is_none() {
                     for name in f.read_forms() {
                         let bare = name.split('(').next().unwrap_or("");
-                        if surface.exports.contains(bare) && !surface.functions.contains(&name) {
+                        // A function of a `char` is asked by a read of a text of one character.
+                        let of_char = name.ends_with(&format!("({STR_FORM})"))
+                            && surface.takes_char.contains(bare);
+                        if surface.exports.contains(bare)
+                            && !surface.functions.contains(&name)
+                            && !of_char
+                        {
                             faults.push(format!(
                                 "the adapter asks {name} of {}, a form of the text the \
                                  function's parameters do not take",

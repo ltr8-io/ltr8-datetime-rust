@@ -1230,10 +1230,7 @@ pub fn each_write_planted_wrong_fails(make: fn() -> Adapter) {
     let passed = match write_plants_passed(&mut hub) {
         Some(passed) => passed,
         None => {
-            println!(
-                "NOT HELD: the port has no write, so no write of it is planted; the plants are \
-                 held on the made-up library's write"
-            );
+            println!("{}", no_write_note(adapter));
             let made = MadeUpHub::new(None);
             let adapter = made_up::adapter(&made, Unit::Utf16);
             let mut hub = open_hub_at(&adapter, &made.root(), Plant::default(), None);
@@ -1244,6 +1241,32 @@ pub fn each_write_planted_wrong_fails(make: fn() -> Adapter) {
         passed.is_empty(),
         "writes planted wrong that passed: {passed:#?}"
     );
+}
+
+/// What the run says where no case asks a write: that the port has none, or which writes the
+/// adapter states that no case asks.
+pub fn no_write_note(adapter: &Adapter) -> String {
+    let stated: Vec<String> = adapter
+        .formats
+        .iter()
+        .flat_map(|f| {
+            f.write_names()
+                .into_iter()
+                .map(|n| format!("{}: {n}", f.name()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if stated.is_empty() {
+        "NOT HELD: the port has no write, so no write of it is planted; the plants are held on \
+         the made-up library's write"
+            .to_string()
+    } else {
+        format!(
+            "NOT HELD: the adapter states the writes {}, and no case asks one, so no write of the \
+             port is planted; the plants are held on the made-up library's write",
+            stated.join(", ")
+        )
+    }
 }
 
 /// The write plants that pass, or none where no write is asked.
