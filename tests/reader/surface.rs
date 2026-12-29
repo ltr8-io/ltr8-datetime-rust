@@ -368,6 +368,9 @@ pub struct Surface {
     /// The functions of a `char` parameter, which a read of a text of one character asks.
     pub takes_char: BTreeSet<String>,
     pub exports: BTreeSet<String>,
+    /// The names that two files of the crate export: the exports are held by name, not by
+    /// module path, so what the run asks of one it counts of each.
+    pub shared_exports: BTreeSet<String>,
     /// The public functions outside any type, each by its name and by each form of a text its
     /// parameters take, as `letters(&str)`.
     pub functions: BTreeSet<String>,
@@ -662,7 +665,11 @@ pub fn surface(roots: &[&str]) -> Surface {
         let Some(outside) = outsides.get(path.as_path()) else {
             continue;
         };
-        out.exports.extend(exports_of(outside));
+        for name in exports_of(outside) {
+            if !out.exports.insert(name.clone()) {
+                out.shared_exports.insert(name);
+            }
+        }
         let dir = if path
             .file_name()
             .is_some_and(|n| n == "lib.rs" || n == "mod.rs")

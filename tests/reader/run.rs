@@ -757,6 +757,12 @@ pub fn notes(hub: &Hub, line: &Line) -> Vec<String> {
              leaves out: {why}"
         ));
     }
+    for name in &super::surface::surface(adapter.source).shared_exports {
+        claimed.push(format!(
+            "NOT HELD: two files of the crate export the name {name}, and the exports are held \
+             by name, not by module path: what the run asks of one it counts of each"
+        ));
+    }
     claimed.push(
         "NOT HELD: a field of a type of another crate within a refusal is read through its own \
          Debug, which the reader does not hold derived"

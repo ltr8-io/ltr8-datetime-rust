@@ -521,19 +521,25 @@ pub fn octets_spelt(words: &str) -> Vec<Vec<u8>> {
     if run.len() >= 3 {
         out.push(run);
     }
-    // Base16 pairs, from each start of a run of digits and the place after it, each joiner and
-    // prefix read greedily.
+    // Base16 pairs, each joiner and prefix read greedily. Bare and joined by nothing, from each
+    // start of a run of digits and the place after it, which between them reach every pair of the
+    // run; joined by a space or a comma, from the pair that ends a run, as the first pair of a
+    // list may close a longer run; after `0x`, from each `0x`.
+    let is_hex = |at: usize| b.get(at).is_some_and(u8::is_ascii_hexdigit);
     for start in 0..b.len() {
-        let starts = start == 0 || !b[start - 1].is_ascii_hexdigit();
-        let second = start > 0
-            && b[start - 1].is_ascii_hexdigit()
-            && (start < 2 || !b[start - 2].is_ascii_hexdigit());
-        if !starts && !second {
-            continue;
-        }
+        let starts = is_hex(start) && (start == 0 || !is_hex(start - 1));
+        let second =
+            is_hex(start) && start > 0 && is_hex(start - 1) && !(start > 1 && is_hex(start - 2));
+        let closes = is_hex(start) && is_hex(start + 1) && !is_hex(start + 2);
+        let prefixed = b.get(start..start + 2) == Some(b"0x");
         for prefix in ["", "0x"] {
             for join in ["", " ", ", "] {
-                if second && (!join.is_empty() || !prefix.is_empty()) {
+                let from = match (prefix.is_empty(), join.is_empty()) {
+                    (true, true) => starts || second,
+                    (true, false) => closes,
+                    (false, _) => prefixed,
+                };
+                if !from {
                     continue;
                 }
                 let mut at = start;
@@ -561,30 +567,53 @@ pub fn octets_spelt(words: &str) -> Vec<Vec<u8>> {
             }
         }
     }
-    // Decimal octets, joined by a comma and a space.
+    // Decimal octets, joined by a comma and a space: the first the last one to three digits of
+    // its run, as a list may follow a longer number, and the last the first one to three digits
+    // of its run, as one may follow the list; each reading of the two ends is a run of its own.
+    let digits = |from: usize| {
+        let mut to = from;
+        while to < b.len() && b[to].is_ascii_digit() {
+            to += 1;
+        }
+        to
+    };
+    let octet = |text: &str| text.parse::<u8>().ok();
     for start in 0..b.len() {
         if !b[start].is_ascii_digit() || (start > 0 && b[start - 1].is_ascii_digit()) {
             continue;
         }
-        let mut at = start;
-        let mut octets = Vec::new();
-        loop {
-            let from = at;
-            while at < b.len() && b[at].is_ascii_digit() {
-                at += 1;
-            }
-            match words[from..at].parse::<u8>() {
-                Ok(o) if at > from => octets.push(o),
-                _ => break,
-            }
-            if b.get(at..at + 2) == Some(b", ") && b.get(at + 2).is_some_and(u8::is_ascii_digit) {
-                at += 2;
-            } else {
-                break;
-            }
+        let end = digits(start);
+        if b.get(end..end + 2) != Some(b", ") {
+            continue;
         }
-        if octets.len() >= 3 {
-            out.push(octets);
+        for first in 1..=3.min(end - start) {
+            let Some(head) = octet(&words[end - first..end]) else {
+                continue;
+            };
+            let mut octets = vec![head];
+            let mut at = end;
+            while b.get(at..at + 2) == Some(b", ") && b.get(at + 2).is_some_and(u8::is_ascii_digit)
+            {
+                let from = at + 2;
+                at = digits(from);
+                // A shorter start of the run ends the list.
+                for last in 1..(at - from).min(4) {
+                    if let Some(o) = octet(&words[from..from + last]) {
+                        let mut ended = octets.clone();
+                        ended.push(o);
+                        if ended.len() >= 3 {
+                            out.push(ended);
+                        }
+                    }
+                }
+                match octet(&words[from..at]) {
+                    Some(o) => octets.push(o),
+                    None => break,
+                }
+                if octets.len() >= 3 {
+                    out.push(octets.clone());
+                }
+            }
         }
     }
     out

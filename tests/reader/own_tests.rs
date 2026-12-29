@@ -1537,7 +1537,7 @@ pub fn the_functions_of_a_public_module_are_exports() {
              pub(crate) fn of_the_crate() {}\npub mod deeper;\n",
         ),
         ("field/deeper.rs", "pub fn deepest() {}\n"),
-        ("inner/mod.rs", "pub fn of_inner() {}\n"),
+        ("inner/mod.rs", "pub fn of_inner() {}\npub fn root() {}\n"),
         ("private.rs", "pub fn of_private() {}\n"),
     ];
     for (name, text) in files {
@@ -1554,6 +1554,12 @@ pub fn the_functions_of_a_public_module_are_exports() {
     for name in ["of_the_crate", "of_private", "fn"] {
         assert!(!exports.contains(name), "{name} is an export: {exports:?}");
     }
+    // Two modules' functions of one name are one export, which the run lists under NOT HELD.
+    assert_eq!(
+        surface.shared_exports,
+        std::collections::BTreeSet::from(["root".to_string()]),
+        "the names two files export"
+    );
     // A function of a `char` is asked by a read of a text of one character.
     for (name, of_char) in [("is_tchar", true), ("is_ows", true), ("root", false)] {
         assert_eq!(
@@ -1599,8 +1605,31 @@ pub fn a_writer_s_reason_given_by_the_syntax_refusal_is_stated_so() {
     assert!(
         faults
             .iter()
-            .any(|f| f.contains("no case refuses a write of digit-free with it")),
+            .any(|f| f.contains("no case that runs refuses a write of digit-free with it")),
         "{faults:?}"
+    );
+    // A case that refuses the write with it is held where it runs, and not where a declaration
+    // skips it: here a case of octets, which the capability `octets` marks.
+    let skipped = |declared: bool| {
+        let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+        adapter.formats.retain(|f| f.name() != "digit-free");
+        adapter.formats.push(made_up::digit_free_writer(&["DIGIT"]));
+        if declared {
+            adapter.declared = vec![("octets", "a plant: the octets declared")];
+        }
+        let mut opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+        let mut written = case.clone();
+        written.octets = Some(vec![b'a', b'7']);
+        opened.families[0].cases.push(written);
+        super::listing::writer_syntax_faults(&opened)
+    };
+    assert!(skipped(false).is_empty(), "{:?}", skipped(false));
+    assert!(
+        skipped(true)
+            .iter()
+            .any(|f| f.contains("no case that runs refuses a write of digit-free with it")),
+        "a reason only a skipped case gives passed: {:?}",
+        skipped(true)
     );
     let (failed, _) = judged(&[]);
     assert!(
@@ -1696,7 +1725,23 @@ pub fn a_long_refused_text_is_held_for_its_spellings_in_under_a_second() {
                     .any(|s| s.windows(3).any(|w| w == window)),
                 "{window:?} spelt {form:?} is not read from the words"
             );
+            // A form within a longer run of digits, as a substring of the words.
+            let words = format!("the words 1{form}9 end");
+            assert!(
+                octets_spelt(&words)
+                    .iter()
+                    .any(|s| s.windows(3).any(|w| w == window)),
+                "{window:?} spelt {form:?} within a longer run is not read from the words"
+            );
         }
+    }
+    for words in ["the words 0e2 82 ac end", "the words 1226, 130, 172 end"] {
+        assert!(
+            octets_spelt(words)
+                .iter()
+                .any(|s| s.windows(3).any(|w| w == [0xE2, 0x82, 0xAC])),
+            "e2 82 ac is not read from {words:?}"
+        );
     }
     for c in [
         '\u{e9}',

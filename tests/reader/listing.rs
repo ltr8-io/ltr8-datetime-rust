@@ -336,11 +336,16 @@ pub fn writer_syntax_faults(hub: &Hub) -> Vec<String> {
                      writer's reason of {name}"
                 ));
             } else if !hub.cases().any(|c| {
-                c.format == name && c.value.is_some() && c.refused_str("reason") == Some(*reason)
+                c.format == name
+                    && c.value.is_some()
+                    && c.refused_str("reason") == Some(*reason)
+                    && super::suite::skipped_by(hub, c).is_none()
             }) {
+                // A reason only skipped cases give is stated of nothing the run judges: the port
+                // that declares the capability loses nothing by not stating it.
                 faults.push(format!(
-                    "the adapter gives {reason} of {name} by its syntax refusal, and no case \
-                     refuses a write of {name} with it"
+                    "the adapter gives {reason} of {name} by its syntax refusal, and no case that \
+                     runs refuses a write of {name} with it"
                 ));
             }
         }
