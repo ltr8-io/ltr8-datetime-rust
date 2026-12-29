@@ -317,6 +317,13 @@ pub fn figure_faults(counts: &Counts, line: &Line) -> Vec<String> {
             ));
         }
     }
+    for (name, n) in counts.skipped.iter().chain(counts.asked) {
+        if *n == 0 {
+            faults.push(format!(
+                "the adapter states {name} 0 times: a figure of 0 is no figure, and is left out"
+            ));
+        }
+    }
     faults
 }
 

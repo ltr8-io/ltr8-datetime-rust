@@ -73,7 +73,6 @@ No option of this library is a writer's.
 | Capability | Cases it marks | A port lacks it where |
 |---|---:|---|
 | `octets` | 2 | its reads take no octets |
-| `lone_surrogates` | 0 | its string cannot hold a lone surrogate |
 | `write_reasons` | 0 | its write's refusal carries no reason as data |
 | `count` | 0 | its refusal for a length carries no count |
 

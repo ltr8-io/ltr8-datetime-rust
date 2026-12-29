@@ -550,6 +550,13 @@ pub fn readme_plants(text: &str) -> (Vec<(String, String)>, Vec<(String, String)
                 break;
             }
         }
+        if header.first().is_some_and(|h| h == "Capability") {
+            let added = format!("{row}\n| `planted_capability` | 0 | it plants |");
+            out.push((
+                format!("a row of 0 cases added to the table of {heading}"),
+                with(first, &added),
+            ));
+        }
         let total = rows
             .iter()
             .copied()
@@ -1040,6 +1047,12 @@ pub fn the_figures_of_the_adapter_are_held(make: fn() -> Adapter) {
             asked: leak(a),
             ..adapter.counts.clone()
         });
+        let mut a = asked.clone();
+        a.push(("a question no run asks", 0));
+        moved.push(Counts {
+            asked: leak(a),
+            ..adapter.counts.clone()
+        });
     }
     for counts in &moved {
         assert!(
@@ -1048,7 +1061,7 @@ pub fn the_figures_of_the_adapter_are_held(make: fn() -> Adapter) {
         );
     }
     assert!(
-        moved.len() == 5,
+        moved.len() == 6,
         "the adapter states too few figures to move each"
     );
     let mut sections = Vec::new();

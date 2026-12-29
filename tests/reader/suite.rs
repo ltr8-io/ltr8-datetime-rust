@@ -917,6 +917,12 @@ fn suite_faults(hub: &Hub) -> Vec<String> {
         for name in names {
             let found = marked.get(name).copied().unwrap_or(0);
             let stated = readme.capabilities.get(name);
+            if stated == Some(&0) && !ANSWERS.contains(&name.as_str()) {
+                faults.push(format!(
+                    "the README's table lists the capability {name} at 0 cases: only a \
+                     capability of an answer has a row of 0"
+                ));
+            }
             if stated != Some(&found) && (stated.is_some() || found > 0) {
                 let said = stated.map_or("no row".to_string(), |n| n.to_string());
                 faults.push(format!(
