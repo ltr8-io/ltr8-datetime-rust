@@ -21,6 +21,12 @@ ltr8-unicode-units = "1.0"
 # Reads the hub's conformance suite.
 serde_json = "1.0.30"
 
+# The hub's suite has a runner of its own, which runs every test or none.
+[[test]]
+name = "hub"
+path = "tests/hub/main.rs"
+harness = false
+
 [lints.rust]
 missing_debug_implementations = "deny"
 missing_docs = "deny"
