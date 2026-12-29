@@ -908,14 +908,7 @@ fn date() -> Box<dyn Asks> {
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
     f.refusals = refusals("DateTimeParserError");
     f.option_figure = date_figure;
-    f.unasked = made_members(&[
-        "builder",
-        "STANDARD",
-        "min",
-        "exclusive_min",
-        "max",
-        "exclusive_max",
-    ]);
+    f.unasked = made_members(&["builder", "min", "exclusive_min", "max", "exclusive_max"]);
     f.reaches = vec![
         "DateFormatBuilder",
         "Date",
@@ -1033,7 +1026,6 @@ fn time() -> Box<dyn Asks> {
     f.option_figure = time_figure;
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "min",
         "exclusive_min",
         "max",
@@ -1176,7 +1168,6 @@ fn date_time() -> Box<dyn Asks> {
     f.option_figure = date_time_figure;
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "min",
         "exclusive_min",
         "max",
@@ -1313,7 +1304,6 @@ fn duration() -> Box<dyn Asks> {
     f.option_figure = duration_figure;
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "min",
         "exclusive_min",
         "max",
@@ -1449,7 +1439,6 @@ fn period() -> Box<dyn Asks> {
     });
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "min",
         "exclusive_min",
         "max",
@@ -1554,7 +1543,6 @@ fn epoch_seconds() -> Box<dyn Asks> {
     f.partial = vec!["date_time"];
     f.unasked = made_members(&[
         "builder",
-        "STANDARD",
         "min",
         "exclusive_min",
         "max",

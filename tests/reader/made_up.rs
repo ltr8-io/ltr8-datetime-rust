@@ -21,7 +21,7 @@ use super::json::{Json, file_text};
 use super::judge::{Asks, Format};
 use super::made_up_lib::{
     Octet, OctetReader, Reason, TextError, digit_free, letters, letters_more_than, letters_with,
-    octet, utf8_text, write_digit_free,
+    octet, try_utf8_text, utf8_text, valid_utf8, write_digit_free,
 };
 use super::tool::{TempDir, git};
 use crate::asks;
@@ -236,6 +236,9 @@ impl PortError for TextError {
                 .index(index)
                 .figure("digit", json!(digit)),
             TextError::Over255 { index } => Said::new(Kind::Syntax, "ABOVE_255").index(index),
+            TextError::Length { bound, count } => Said::new(Kind::Constraint, "max_length")
+                .count(Some(count as u64))
+                .bound(json!(bound)),
         }
     }
 }
@@ -321,6 +324,13 @@ pub fn refusals() -> Vec<Refusal> {
             names: &["ABOVE_255"],
             stands: true,
         },
+        Refusal {
+            kind: Kind::Constraint,
+            type_name: "TextError",
+            variant: "Length",
+            names: &[],
+            stands: false,
+        },
     ]
 }
 
@@ -348,6 +358,114 @@ fn letters_format() -> Box<dyn Asks> {
     Box::new(f)
 }
 
+/// A format of the made-up hub stated with no entry, as a port states one it has no function of.
+pub fn of_no_entry(name: &'static str) -> Box<dyn Asks> {
+    let mut l = listing(&[("max", integer_shape)], &[]);
+    l.value = Some(boolean_shape);
+    Box::new(Format::new(name, l, made, whether_of, whether_fields))
+}
+
+/// `letters`, with a read beside its own that the host's `str` answers, stated of the type given.
+pub fn letters_by_host(host: &'static str) -> Box<dyn Asks> {
+    let mut l = listing(&[], &[]);
+    l.value = Some(integer_shape);
+    let mut f = Format::new("letters", l, made, count_of, count_fields);
+    f.reads
+        .push(asks!(read_str, count_fields => |f, t| letters(t).sure()));
+    f.reads.push(
+        asks!(read_str, count_fields => |f, t| str::bytes(t)
+            .filter(u8::is_ascii_alphabetic)
+            .map(|_| 1u64)
+            .sum::<u64>()
+            .sure())
+        .of_host(host),
+    );
+    f.reads.push(ReadEntry::by_value_str(
+        "letters_with",
+        Handed::Text,
+        |_, t, k| letters_with(t, |text, n| k(handing(json!(n), text.as_bytes()))).sure(),
+    ));
+    Box::new(f)
+}
+
+/// `letters`, its read stated of octets as well, which `letters` takes not.
+pub fn letters_of_octets() -> Box<dyn Asks> {
+    let mut l = listing(&[], &[]);
+    l.value = Some(integer_shape);
+    let mut f = Format::new("letters", l, made, count_of, count_fields);
+    f.reads
+        .push(asks!(read_str, count_fields => |f, t| letters(t).sure()));
+    f.reads
+        .push(asks!(read_octets, count_fields => |f, t| letters(
+        std::str::from_utf8(t).unwrap_or("")
+    )
+    .sure()));
+    Box::new(f)
+}
+
+/// `letters-more-than` stated as a format that reads no text: its read a function of `max`
+/// alone, of the empty text.
+pub fn letters_more_than_of_no_text() -> Box<dyn Asks> {
+    let mut l = listing(&[("max", integer_shape)], &[]);
+    l.value = Some(boolean_shape);
+    l.reads_text = false;
+    let mut f = Format::new("letters-more-than", l, made, whether_of, whether_fields);
+    f.reads.push(
+        asks!(read_str, whether_fields => |f, _t| letters_more_than("", f.max.unwrap_or(0))
+        .sure()),
+    );
+    Box::new(f)
+}
+
+/// The octet format with the value's own writer, which is asked of no value case.
+pub fn octet_shown() -> Box<dyn Asks> {
+    let mut l = listing(&[], &["NOT_DIGIT", "ABOVE_255"]);
+    l.value = Some(integer_shape);
+    l.writes = true;
+    let mut f = Format::new(
+        "octet",
+        l,
+        |_| Made::Format(OctetReader::default()),
+        octet_of,
+        octet_fields,
+    );
+    f.reads = octet_reads();
+    f.writes
+        .push(asks!(shown => |v| Octet::value(*v).to_string()));
+    f.refusals = refusals();
+    f.reaches = vec!["Reason"];
+    Box::new(f)
+}
+
+/// The octet format with a standard, `OctetReader::STANDARD`, named unasked where `unasked`.
+pub fn octet_with_standard(unasked: bool) -> Box<dyn Asks> {
+    let mut l = listing(&[], &["NOT_DIGIT", "ABOVE_255"]);
+    l.value = Some(integer_shape);
+    let mut f = Format::new(
+        "octet",
+        l,
+        |_| Made::Format(OctetReader::default()),
+        octet_of,
+        octet_fields,
+    );
+    f.reads = octet_reads();
+    f.refusals = refusals();
+    f.standard = Some(("STANDARD", OctetReader::STANDARD));
+    f.reaches = vec!["Reason"];
+    f.unasked = vec![
+        (
+            "name",
+            "an accessor of the format's own name, which no case states",
+        ),
+        ("judged", "a question of a closure, which no case states"),
+    ];
+    if unasked {
+        f.unasked
+            .push(("STANDARD", "a plant: the standard named unasked"));
+    }
+    Box::new(f)
+}
+
 fn letters_more_than_format() -> Box<dyn Asks> {
     let mut l = listing(&[("max", integer_shape)], &[]);
     l.value = Some(boolean_shape);
@@ -365,6 +483,9 @@ fn utf8_text_format() -> Box<dyn Asks> {
     let mut f = Format::new("utf8-text", l, made, text_of, text_fields);
     f.reads
         .push(asks!(read_octets, text_fields => |f, t| utf8_text(t).map(str::to_string)));
+    f.reads
+        .push(asks!(quiet_octets, text_fields => |f, t| try_utf8_text(t).map(str::to_string)));
+    f.reads.push(asks!(check_octets => |f, t| valid_utf8(t)));
     f.refusals = refusals();
     f.reaches = vec!["Reason"];
     Box::new(f)
@@ -460,6 +581,11 @@ pub fn octet_format_received(
             "an accessor of the format's own name, which no case states",
         ),
         ("judged", "a question of a closure, which no case states"),
+        (
+            "STANDARD",
+            "the reader of no option, which this statement of the format states not as its \
+             standard",
+        ),
     ];
     f.reaches = vec!["Reason"];
     Box::new(f)
@@ -536,11 +662,23 @@ pub const COUNTS: Counts = Counts {
         ("utf8-text: make", 3),
         ("utf8-text: nothing to alter", 3),
         (
+            "utf8-text: try_utf8_text(a range of octets in its own characters)",
+            3,
+        ),
+        ("utf8-text: try_utf8_text(a range of octets)", 3),
+        ("utf8-text: try_utf8_text(octets)", 3),
+        (
             "utf8-text: utf8_text(a range of octets in its own characters)",
             3,
         ),
         ("utf8-text: utf8_text(a range of octets)", 3),
         ("utf8-text: utf8_text(octets)", 3),
+        (
+            "utf8-text: valid_utf8(a range of octets in its own characters)",
+            3,
+        ),
+        ("utf8-text: valid_utf8(a range of octets)", 3),
+        ("utf8-text: valid_utf8(octets)", 3),
     ],
 };
 

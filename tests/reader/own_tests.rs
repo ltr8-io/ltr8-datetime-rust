@@ -13,7 +13,31 @@ use super::runner::{Run, Test, asked};
 use super::suite::{Plant, open_hub_at, pin_in};
 
 /// Every test of the reader's own, by its name.
-pub const TESTS: [Test; 22] = [
+pub const TESTS: [Test; 28] = [
+    own(
+        "a_format_of_no_entry_fails_unless_a_declaration_skips_it",
+        a_format_of_no_entry_fails_unless_a_declaration_skips_it,
+    ),
+    own(
+        "a_read_the_host_answers_is_stated_so",
+        a_read_the_host_answers_is_stated_so,
+    ),
+    own(
+        "a_port_of_no_write_or_quiet_read_is_held_on_the_made_up_library",
+        a_port_of_no_write_or_quiet_read_is_held_on_the_made_up_library,
+    ),
+    own(
+        "a_format_that_reads_no_text_is_asked_once_and_a_form_is_held_to_its_function",
+        a_format_that_reads_no_text_is_asked_once_and_a_form_is_held_to_its_function,
+    ),
+    own(
+        "a_case_that_asks_the_port_nothing_passes_not",
+        a_case_that_asks_the_port_nothing_passes_not,
+    ),
+    own(
+        "the_standard_format_is_asked_and_not_unasked",
+        the_standard_format_is_asked_and_not_unasked,
+    ),
     own(
         "the_runner_refuses_what_would_run_fewer_tests",
         the_runner_refuses_what_would_run_fewer_tests,
@@ -726,7 +750,12 @@ pub fn a_declaration_and_an_index_cell_are_held_both_ways() {
     );
     let row =
         "| `DIGIT` | `digit-free` | a digit, where the text is to hold none | that character |";
-    for word in super::readme::NO_INDEX {
+    // A cell's word, and the word with words after it that say more of it.
+    let words = super::readme::NO_INDEX
+        .iter()
+        .copied()
+        .chain(["none: the reason names no position"]);
+    for word in words {
         let planted = made_up::README.replace(row, &row.replace("that character", word));
         assert_ne!(planted, made_up::README);
         let hub = MadeUpHub::new(Some(&planted));
@@ -1088,6 +1117,14 @@ pub fn a_value_function_handed_a_part_of_the_text_or_none_is_held() {
 /// Each hold a port may have nothing to hold by is proved on the made-up library: its plant fails
 /// with the hold on and passes with it off.
 pub fn the_holds_proved_on_the_made_up_library_are_proved() {
+    // Holds a port may give nothing to prove by: a refusal of one kind alone, and no quiet read
+    // or check.
+    for hold in ["the kind", "the answer's kind"] {
+        assert!(
+            super::mutants::made_up_proof(hold).is_some(),
+            "the made-up library proves no {hold:?}"
+        );
+    }
     for (hold, by, proof) in super::mutants::MADE_UP_PROOFS {
         assert!(proof(), "{hold}: {by} proves nothing");
     }
@@ -1155,4 +1192,214 @@ pub fn a_read_of_a_form_and_a_read_of_its_value_are_held_apart() {
             .any(|f| f.contains("states no value of a form")),
         "a read of the form with no value of one passed: {faults:?}"
     );
+}
+
+/// A format of no entry, whose cases run, is a fault; and a declaration that skips its every case
+/// is lawful, and not held answered by the cases nothing asks.
+pub fn a_format_of_no_entry_fails_unless_a_declaration_skips_it() {
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "letters-more-than");
+    adapter
+        .formats
+        .push(made_up::of_no_entry("letters-more-than"));
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let line = run::run(&opened, true);
+    assert!(
+        line.faults
+            .iter()
+            .any(|f| f.contains("the format letters-more-than states no read")),
+        "a format of no entry passed: {}",
+        line.text()
+    );
+    adapter.own = vec![("no_letters", |c| c.format == "letters-more-than")];
+    adapter.declared = vec![("no_letters", "a plant: the port has no function of it")];
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let line = run::run(&opened, true);
+    assert!(line.skipped.get("no_letters").is_some_and(|n| *n > 0));
+    for words in ["declares the port lacks no_letters", "states no read"] {
+        assert!(
+            !line.faults.iter().any(|f| f.contains(words)),
+            "a format of no entry that a declaration skips: {}",
+            line.text()
+        );
+    }
+}
+
+/// A read the host's `str` answers is stated so, passes, and is listed under `NOT HELD`; a type
+/// of the crate stated as the host's is a fault.
+pub fn a_read_the_host_answers_is_stated_so() {
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "letters");
+    adapter
+        .formats
+        .push(made_up::letters_by_host(std::any::type_name::<str>()));
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let line = run::run(&opened, true);
+    // The figures of the made-up adapter's counts are of its own statement, which this changes.
+    assert!(
+        line.failed.is_empty(),
+        "a read of the host's: {}",
+        line.text()
+    );
+    let faults = super::surface::surface_faults(&opened);
+    assert!(faults.is_empty(), "a read of the host's: {faults:?}");
+    assert!(
+        run::notes(&opened, &line)
+            .iter()
+            .any(|n| n.contains("letters is answered by the host's `str::bytes`")),
+        "no note of the host's read"
+    );
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "letters");
+    adapter
+        .formats
+        .push(made_up::letters_by_host(std::any::type_name::<
+            super::made_up_lib::OctetReader,
+        >()));
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let faults = super::surface::surface_faults(&opened);
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.contains("the host's, which is a type of the crate")),
+        "a type of the crate stated as the host's passed: {faults:?}"
+    );
+}
+
+/// A port of no write and no quiet read or check plants none of its own; the plants are held on
+/// the made-up library's, which has each.
+pub fn a_port_of_no_write_or_quiet_read_is_held_on_the_made_up_library() {
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter
+        .formats
+        .retain(|f| ["letters", "letters-more-than"].contains(&f.name()));
+    let mut opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    assert!(super::hub_tests::write_plants_passed(&mut opened).is_none());
+    assert!(super::hub_tests::quiet_plants(&adapter, &mut opened).is_none());
+    // A hub of its own: the run made once is kept by the checkout's place.
+    let whole = MadeUpHub::new(None);
+    let adapter = made_up::adapter(&whole, Unit::Utf16);
+    let mut opened = open_hub_at(&adapter, &whole.root(), Plant::default(), None);
+    let passed = super::hub_tests::write_plants_passed(&mut opened);
+    assert_eq!(passed, Some(Vec::new()), "the made-up library's write");
+    let quiet = super::hub_tests::quiet_plants(&adapter, &mut opened);
+    // Picked by the kind of the entry: `try_utf8_text` and `valid_utf8`, each of three forms,
+    // the check's name of no prefix a quiet read's has.
+    assert!(
+        quiet
+            .as_ref()
+            .is_some_and(|(held, passed)| *held == 6 && passed.is_empty()),
+        "the made-up library's quiet read and check: {quiet:?}"
+    );
+}
+
+/// A format that reads no text asks each read once, of no text, and holds its answer; and a read
+/// stated of a form of the text its function takes not is a fault.
+pub fn a_format_that_reads_no_text_is_asked_once_and_a_form_is_held_to_its_function() {
+    use super::json::Text;
+    use super::suite::Case;
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "letters-more-than");
+    adapter
+        .formats
+        .push(made_up::letters_more_than_of_no_text());
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let case = |accepted: bool| Case {
+        id: "no-text.letters-more-than.1".into(),
+        format: "letters-more-than".into(),
+        input: Some(Text::of("")),
+        options: serde_json::json!({ "max": -1 }).as_object().cloned(),
+        accepted: Some(serde_json::Value::Bool(accepted)),
+        ..Case::default()
+    };
+    assert_eq!(run::judged(&opened, &case(true)), Vec::<String>::new());
+    assert!(
+        opened
+            .tally
+            .borrow()
+            .case
+            .contains_key("letters-more-than: letters_more_than(no text)"),
+        "the read of no text was not asked: {:?}",
+        opened.tally.borrow().case
+    );
+    assert!(
+        !run::judged(&opened, &case(false)).is_empty(),
+        "a wrong answer of no text passed"
+    );
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "letters");
+    adapter.formats.push(made_up::letters_of_octets());
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let faults = super::surface::surface_faults(&opened);
+    assert!(
+        faults.iter().any(|f| f.contains(
+            "letters(octets) of letters, a form of the text the function's parameters do not take"
+        )),
+        "a form the function takes not passed: {faults:?}"
+    );
+}
+
+/// A case that asks the port nothing passes not: a value case of which the value's own writer
+/// alone is stated fails, where no test of the port is named; and a case of a stated cause is
+/// counted apart.
+pub fn a_case_that_asks_the_port_nothing_passes_not() {
+    use super::json::Text;
+    use super::suite::Case;
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.formats.retain(|f| f.name() != "octet");
+    adapter.formats.push(made_up::octet_shown());
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let case = Case {
+        id: "values.octet.1".into(),
+        format: "octet".into(),
+        value: Some(serde_json::json!(7)),
+        written: Some(Text::of("7")),
+        ..Case::default()
+    };
+    let differs = run::judged(&opened, &case);
+    assert!(
+        differs
+            .iter()
+            .any(|d| d.contains("no write of octet is asked of the value")),
+        "a value case of no write asked passed: {differs:?}"
+    );
+    let adapter = made_up::adapter(&hub, Unit::Utf16);
+    let mut plant = Plant {
+        unstated: true,
+        ..Plant::default()
+    };
+    plant.off.insert("a cause of an adapter");
+    let opened = open_hub_at(&adapter, &hub.root(), plant, None);
+    let line = run::run(&opened, false);
+    let of_options = opened.cases().filter(|c| c.options.is_some()).count() as u64;
+    assert!(of_options > 0);
+    assert_eq!(
+        (line.apart, line.passed),
+        (of_options, line.run - of_options),
+        "the cases of a stated cause: {}",
+        line.text()
+    );
+}
+
+/// The standard format, asked of every case of no option, is asked: named unasked, it is a
+/// fault, and left out of `unasked`, it is none.
+pub fn the_standard_format_is_asked_and_not_unasked() {
+    let hub = MadeUpHub::new(None);
+    for unasked in [false, true] {
+        let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+        adapter.formats.retain(|f| f.name() != "octet");
+        adapter.formats.push(made_up::octet_with_standard(unasked));
+        let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+        let faults = super::surface::surface_faults(&opened);
+        let named = faults.iter().any(|f| f.contains("STANDARD"));
+        assert_eq!(
+            named, unasked,
+            "the standard named unasked {unasked}: {faults:?}"
+        );
+    }
 }

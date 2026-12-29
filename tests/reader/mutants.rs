@@ -774,12 +774,15 @@ pub fn each_hold_turned_off_lets_a_plant_pass(make: fn() -> Adapter) {
     // A hold the port's suite or surface gives nothing to hold by is proved on the made-up
     // library, by a plant there: its proof is not left to what a port happens to hold.
     unproved.retain(|hold| {
-        let Some((_, by, proof)) = MADE_UP_PROOFS.iter().find(|(h, _, _)| h == hold) else {
-            return true;
+        let by = match MADE_UP_PROOFS.iter().find(|(h, _, _)| h == hold) {
+            Some((_, by, proof)) if proof() => by.to_string(),
+            Some(_) => return true,
+            // The plants a port's holds are proved by, of the made-up library's cases.
+            None => match made_up_proof(hold) {
+                Some(by) => by,
+                None => return true,
+            },
         };
-        if !proof() {
-            return true;
-        }
         println!(
             "NOT HELD: the hold {hold:?} is proved on the made-up library alone, the port's suite \
              and surface giving nothing it holds by"
@@ -800,6 +803,24 @@ pub fn each_hold_turned_off_lets_a_plant_pass(make: fn() -> Adapter) {
         unproved.is_empty(),
         "holds turned off that nothing proves: {unproved:?}"
     );
+}
+
+/// A hold proved on the made-up library by the plants a port's holds are proved by: its suite's
+/// own answers, each plant of a case, and each question left out.
+pub fn made_up_proof(hold: &str) -> Option<String> {
+    use super::adapter::Unit;
+    use super::made_up::{self, MadeUpHub};
+    let made = MadeUpHub::new(None);
+    let adapter = made_up::adapter(&made, Unit::Utf16);
+    let mut hub = open_hub_at(&adapter, &made.root(), Plant::default(), None);
+    let cases: Vec<Case> = hub
+        .cases()
+        .filter(|c| skipped_by(&hub, c).is_none())
+        .cloned()
+        .collect();
+    let holds = consulted(&hub, &cases);
+    let (hold, at) = holds.iter().find(|(h, _)| **h == hold)?;
+    proof(&mut hub, &cases, at, hold)
 }
 
 /// The holds proved on the made-up library, where a port may have nothing they hold by: each
