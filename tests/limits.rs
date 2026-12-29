@@ -495,3 +495,68 @@ fn a_date_a_time_and_a_date_time_are_judged_by_their_form() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A refusal's count and its index are compared in the hub's units exactly. The count of a length
+/// is of code points: a character beyond U+FFFF is one, and so is each maximal subpart of octets
+/// that are no UTF-8, `F0 9F 98` one and `ED A0 80` three. The index counts octets, from the start
+/// of the text or range given; every character of the grammar is ASCII, so the first that is not
+/// is where a text is refused, and the octets before it are as many as its code points.
+#[test]
+fn a_count_and_an_index_are_in_the_hubs_units() {
+    fn length(error: SpanParserError) -> (Constraint, u64, u64) {
+        match error {
+            SpanParserError::Length {
+                constraint,
+                count,
+                bound,
+                ..
+            } => (constraint, count, bound),
+            other => panic!("{other:?} is no refusal of a length"),
+        }
+    }
+    let five = DurationFormat::builder().max_length(5).build().unwrap();
+    // P T 1, the character, F0 9F 98, FF, ED A0 80 and S: 3 + 1 + 1 + 1 + 3 + 1.
+    let octets = b"PT1\xF0\x9F\x98\x80\xF0\x9F\x98\xFF\xED\xA0\x80S";
+    let answer = (Constraint::MaxLength, 10, 5);
+    assert_eq!(length(five.read(octets).unwrap_err()), answer);
+    assert_eq!(length(five.read_str(octets).unwrap_err()), answer);
+    assert_eq!(length(five.read_value(octets, |_| ()).unwrap_err()), answer);
+    let text = "PT1\u{1F600}\u{10FFFF}S";
+    assert_eq!(
+        length(five.read(text).unwrap_err()),
+        (Constraint::MaxLength, 6, 5)
+    );
+    let mut sink = String::from("kept");
+    assert_eq!(
+        length(five.write_str(&mut sink, text).unwrap_err()),
+        (Constraint::MaxLength, 6, 5)
+    );
+    assert_eq!(sink, "kept");
+    let long = PeriodFormat::builder().min_length(12).build().unwrap();
+    assert_eq!(
+        length(
+            long.read(b"P\xF0\x9F\x98\x80\xFF\xED\xA0\x80M")
+                .unwrap_err()
+        ),
+        (Constraint::MinLength, 7, 12)
+    );
+    // Within the bounds the text is refused for its form, where the first character beyond ASCII
+    // stands: the octets before it are as many as its code points.
+    let wide = DurationFormat::builder().max_length(512).build().unwrap();
+    for (text, index) in [
+        (&b"PT1\xF0\x9F\x98\x80S"[..], 3),
+        (b"PT1\xFFS", 3),
+        (b"PT1H\xED\xA0\x80", 4),
+        (b"\xF0\x9F\x98PT1S", 0),
+    ] {
+        assert_eq!(syntax(&wide.read(text).unwrap_err()).1, index, "{text:?}");
+        assert_eq!(syntax(&wide.read_str(text).unwrap_err()).1, index);
+    }
+    // In a range of a larger text, an index counts from the range's start, past characters beyond
+    // U+FFFF and octets that are no UTF-8 before the range.
+    let larger = b"\xF0\x9F\x98\x80\xFFPT1H\xF0\x9F\x98\x80";
+    assert_eq!(
+        syntax(&wide.read(&larger[5..]).unwrap_err()),
+        (SpanReason::Digit, 4)
+    );
+}

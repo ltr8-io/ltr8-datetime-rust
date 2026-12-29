@@ -61,6 +61,13 @@ const NANOSECONDS_A_DAY: i128 = 86_400 * NANOSECONDS_A_SECOND;
 /// assert_eq!(Date::new(2024, 2, 29).unwrap().to_string(), "2024-02-29");
 /// # Ok::<(), ltr8_datetime::DateTimeParserError>(())
 /// ```
+///
+/// A date is made by [`Date::new`] or a read alone. Its fields are private, so no caller makes one
+/// of fields that are no date:
+///
+/// ```compile_fail,E0451
+/// let date = ltr8_datetime::Date { year: 2026, month: 2, day: 30 };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date {
     // The order of the fields is the order of the calendar, which the derived `Ord` follows.
@@ -178,6 +185,15 @@ impl FromStr for Date {
 /// ```compile_fail
 /// fn needs_ord<T: Ord>() {}
 /// needs_ord::<ltr8_datetime::OffsetTime>();
+/// ```
+///
+/// A time is made by [`OffsetTime::new`] or a read alone. Its fields are private, so no caller
+/// makes one of fields that are no time:
+///
+/// ```compile_fail,E0451
+/// let time = ltr8_datetime::OffsetTime {
+///     hour: 24, minute: 0, second: 0, nanosecond: 0, offset_minutes: 60, unknown_offset: true,
+/// };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OffsetTime {
@@ -454,6 +470,13 @@ impl FromStr for OffsetDateTime {
 /// assert!(Std::try_from(duration).is_err());
 /// assert_eq!(Duration::try_from(Std::from_millis(1500))?.to_string(), "PT1.5S");
 /// # Ok::<(), Box<dyn core::error::Error>>(())
+/// ```
+///
+/// A duration is made by [`Duration::from_nanoseconds`], a conversion or a read alone. Its count
+/// is private, so no caller makes one of `i64::MIN`:
+///
+/// ```compile_fail,E0451
+/// let duration = ltr8_datetime::Duration { nanoseconds: i64::MIN };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Duration {

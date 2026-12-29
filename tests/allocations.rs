@@ -9,8 +9,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ltr8_datetime::{
-    DateFormat, DateTimeFormat, Duration, DurationFormat, PeriodFormat, TimeFormat,
+    Date, DateFormat, DateTimeFormat, Duration, DurationFormat, OffsetDateTime, OffsetTime, Period,
+    PeriodFormat, TimeFormat,
 };
+use random::Random;
 
 struct Counting;
 
@@ -30,6 +32,8 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.realloc(pointer, layout, size) }
     }
 }
+
+mod random;
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -93,6 +97,59 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         }
     });
     assert_eq!(allocations, 0);
+    // Every check, of generated values, parts and texts under generated options, allocates
+    // nothing, and nor does a write that is refused; what is checked is made before the count.
+    let generated = generated();
+    let ((checked, admitted), allocations) = count(|| {
+        let (mut checked, mut admitted) = (0usize, 0usize);
+        let mut nowhere = String::new();
+        for (dates, times, moments, spans, periods, d, t, s, p, text) in &generated {
+            let (dt, months) = (OffsetDateTime::new(*d, *t), p.months());
+            let answers = [
+                dates.is_writable(*d),
+                dates.is_writable_parts(d.year(), d.month(), d.day()),
+                dates.is_writable_parts(d.year() + 5000, d.month(), d.day()),
+                times.is_writable(*t),
+                times.is_writable_parts(t.hour(), 0, 60, t.nanosecond(), 0, false),
+                moments.is_writable(dt),
+                moments.is_writable_parts(d.year(), d.month(), 31, 1, 2, 3, 4, 5, false),
+                spans.is_writable(*s),
+                spans.is_writable_parts(s.nanoseconds()),
+                spans.is_writable_parts(i64::MIN),
+                periods.is_writable(*p),
+                periods.is_writable_parts(months),
+                spans.is_writable_str(text),
+                periods.is_writable_str(text),
+                moments.is_writable_str(text),
+                spans.is_valid(text),
+                periods.try_read(text).is_some(),
+                dates.try_read_str(text).is_some(),
+                times.try_read_value(text, |_, _, _, _, _, _| ()).is_some(),
+            ];
+            checked += answers.len();
+            admitted += answers.iter().filter(|answer| **answer).count();
+            // A refused write appends nothing, so the empty sink never grows.
+            if !spans.is_writable(*s) {
+                assert!(spans.write(&mut nowhere, *s).is_err());
+            }
+            if !moments.is_writable(dt) {
+                assert!(moments.write(&mut nowhere, dt).is_err());
+            }
+            if !periods.is_writable_str(text) {
+                assert!(periods.write_str(&mut nowhere, text).is_err());
+            }
+        }
+        assert!(nowhere.is_empty());
+        (checked, admitted)
+    });
+    assert_eq!(allocations, 0);
+    assert_eq!(checked, 19 * 2000);
+    // Some of each answer: the figures are those of the generator's seed.
+    println!("{checked} checks, {admitted} admitted");
+    assert!(
+        admitted > checked / 10 && admitted < checked * 9 / 10,
+        "{admitted}"
+    );
     // A write that is refused, and every check of a write, allocate nothing, and a write into a
     // sink that has room allocates nothing either.
     let moment = DateTimeFormat::STANDARD
@@ -159,4 +216,84 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         counted.1 >= 1,
         "a `String` is made by the caller, and counted"
     );
+}
+
+type Generated = (
+    DateFormat,
+    TimeFormat,
+    DateTimeFormat,
+    DurationFormat,
+    PeriodFormat,
+    Date,
+    OffsetTime,
+    Duration,
+    Period,
+    String,
+);
+
+/// Formats of options at random, values at random, and a text that is a value's or near one.
+fn generated() -> Vec<Generated> {
+    let mut random = Random(0xA110_CA7E);
+    let mut all = Vec::new();
+    while all.len() < 2000 {
+        let Ok(d) = Date::new(
+            random.below(10_000) as u16 % 5000,
+            random.below(12) as u8 + 1,
+            random.below(31) as u8 + 1,
+        ) else {
+            continue;
+        };
+        let t = OffsetTime::new(
+            random.below(24) as u8,
+            random.below(60) as u8,
+            random.below(60) as u8,
+            random.below(1_000_000_000) as u32,
+            random.below(2879) as i16 - 1439,
+            false,
+        )
+        .unwrap();
+        let Ok(s) = Duration::from_nanoseconds(random.next() as i64 >> random.below(64)) else {
+            continue;
+        };
+        let p = Period::from_months(random.next() as i32 >> random.below(32));
+        let digits = random.below(10) as u64;
+        let dates = DateFormat::builder().max(d).build().unwrap();
+        let times = TimeFormat::builder()
+            .fraction_digits(digits)
+            .build()
+            .unwrap();
+        let moments = DateTimeFormat::builder()
+            .fraction_digits(digits)
+            .min(OffsetDateTime::new(d, t))
+            .build()
+            .unwrap();
+        let spans = DurationFormat::builder()
+            .max_length(random.below(30) as u64 + 1)
+            .multiple_of(Duration::from_nanoseconds(1_000_000).unwrap())
+            .build()
+            .unwrap();
+        let periods = PeriodFormat::builder()
+            .min_length(random.below(8) as u64)
+            .max_length(random.below(12) as u64 + 2)
+            .build()
+            .unwrap_or_default();
+        let mut text = String::new();
+        match random.below(3) {
+            0 => DurationFormat::builder()
+                .max_length(512)
+                .build()
+                .unwrap()
+                .write(&mut text, s)
+                .unwrap(),
+            1 => PeriodFormat::STANDARD.write(&mut text, p).unwrap(),
+            _ => {
+                DateTimeFormat::STANDARD
+                    .write(&mut text, OffsetDateTime::new(d, t))
+                    .unwrap();
+                text.insert(random.below(text.len()), '\u{1F600}');
+            }
+        }
+        all.push((dates, times, moments, spans, periods, d, t, s, p, text));
+    }
+    all
 }
