@@ -19,12 +19,18 @@
 //! - `write-date-time`, `write-duration`, `write-period`: the text of a value, by the standard
 //!   format's write, to a `String` that has room for it.
 //! - `instant`: the nanoseconds since the epoch of a date-time.
+//! - `epoch-seconds`, `write-epoch-seconds`: the count `-62167219200`, the longest the standard
+//!   format admits, read and written; `epoch-seconds-zeros-512`: 511 zeros and a `7`, read with
+//!   leading zeros allowed at the upper bound; `epoch-date-time`: the date-time of a count.
 
 use std::env;
 use std::hint::black_box;
 use std::time::Instant;
 
-use ltr8_datetime::{DateFormat, DateTimeFormat, DurationFormat, PeriodFormat, TimeFormat};
+use ltr8_datetime::{
+    DateFormat, DateTimeFormat, DurationFormat, EpochSecondsFormat, OffsetDateTime, PeriodFormat,
+    TimeFormat,
+};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -275,6 +281,44 @@ fn main() {
                 |a| format!("{a}"),
             )
         }
+        "epoch-seconds" => run(
+            expected,
+            2_000_000,
+            || EpochSecondsFormat::STANDARD.read("-62167219200"),
+            |a| format!("{a:?}"),
+        ),
+        "epoch-seconds-zeros-512" => {
+            let zeros = EpochSecondsFormat::builder()
+                .allow_leading_zeros(true)
+                .max_length(512)
+                .build()
+                .unwrap();
+            let text = format!("{}7", "0".repeat(511));
+            run(
+                expected,
+                100_000,
+                || zeros.read(&text),
+                |a| format!("{a:?}"),
+            )
+        }
+        "write-epoch-seconds" => run(
+            expected,
+            2_000_000,
+            || {
+                out.clear();
+                EpochSecondsFormat::STANDARD
+                    .write(&mut out, -62_167_219_200)
+                    .unwrap();
+                out.len()
+            },
+            |a| format!("{a} octets"),
+        ),
+        "epoch-date-time" => run(
+            expected,
+            2_000_000,
+            || OffsetDateTime::from_epoch_seconds(black_box(253_402_300_799)),
+            |a| format!("{}", a.unwrap()),
+        ),
         other => panic!("{other} is no measure"),
     };
     println!("{what}: {answer}, {nanos:.1} ns");
@@ -354,6 +398,10 @@ fn expected(what: &str) -> &'static str {
         "write-duration" => "27 octets",
         "write-period" => "14 octets",
         "instant" => "1798675259999999999",
+        "epoch-seconds" => "Ok(-62167219200)",
+        "epoch-seconds-zeros-512" => "Ok(7)",
+        "write-epoch-seconds" => "12 octets",
+        "epoch-date-time" => "9999-12-31T23:59:59Z",
         other => panic!("{other} is no measure"),
     }
 }

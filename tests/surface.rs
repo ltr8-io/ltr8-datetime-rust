@@ -7,9 +7,9 @@ use std::panic::{RefUnwindSafe, UnwindSafe};
 use ltr8_datetime::{
     BuildError, Constraint, Date, DateFormat, DateFormatBuilder, DateTimeBound, DateTimeFormat,
     DateTimeFormatBuilder, DateTimeParserError, DateTimeReason, Duration, DurationFormat,
-    DurationFormatBuilder, Limit, OffsetDateTime, OffsetTime, Period, PeriodFormat,
-    PeriodFormatBuilder, RangeError, SpanBound, SpanParserError, SpanReason, TimeFormat,
-    TimeFormatBuilder, ZReading,
+    DurationFormatBuilder, EpochSecondsFormat, EpochSecondsFormatBuilder, Limit, OffsetDateTime,
+    OffsetTime, Period, PeriodFormat, PeriodFormatBuilder, RangeError, SpanBound, SpanParserError,
+    SpanReason, TimeFormat, TimeFormatBuilder, ZReading,
 };
 
 fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Sync + Unpin>() {}
@@ -36,6 +36,8 @@ fn each_type_is_plain_data() {
     plain::<DateTimeFormatBuilder>();
     plain::<DurationFormatBuilder>();
     plain::<PeriodFormatBuilder>();
+    plain::<EpochSecondsFormat>();
+    plain::<EpochSecondsFormatBuilder>();
     plain::<DateTimeParserError>();
     plain::<SpanParserError>();
     plain::<DateTimeReason>();
@@ -57,11 +59,13 @@ fn each_type_is_plain_data() {
     unwinds::<DateTimeFormat>();
     unwinds::<DurationFormat>();
     unwinds::<PeriodFormat>();
+    unwinds::<EpochSecondsFormat>();
     unwinds::<DateFormatBuilder>();
     unwinds::<TimeFormatBuilder>();
     unwinds::<DateTimeFormatBuilder>();
     unwinds::<DurationFormatBuilder>();
     unwinds::<PeriodFormatBuilder>();
+    unwinds::<EpochSecondsFormatBuilder>();
     unwinds::<DateTimeParserError>();
     unwinds::<SpanParserError>();
     unwinds::<DateTimeReason>();
@@ -78,6 +82,7 @@ fn each_type_is_plain_data() {
     assert_eq!(DateTimeFormat::default(), DateTimeFormat::STANDARD);
     assert_eq!(DurationFormat::default(), DurationFormat::STANDARD);
     assert_eq!(PeriodFormat::default(), PeriodFormat::STANDARD);
+    assert_eq!(EpochSecondsFormat::default(), EpochSecondsFormat::STANDARD);
     shown::<Date>();
     shown::<OffsetTime>();
     shown::<OffsetDateTime>();

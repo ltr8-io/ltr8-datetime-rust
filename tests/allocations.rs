@@ -9,8 +9,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ltr8_datetime::{
-    Date, DateFormat, DateTimeFormat, Duration, DurationFormat, OffsetDateTime, OffsetTime, Period,
-    PeriodFormat, TimeFormat,
+    Date, DateFormat, DateTimeFormat, Duration, DurationFormat, EpochSecondsFormat, OffsetDateTime,
+    OffsetTime, Period, PeriodFormat, TimeFormat,
 };
 use random::Random;
 
@@ -94,12 +94,31 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
             let _ = format.try_read(text);
             let _ = times.read(text);
             let _ = times.try_read(text);
+            let _ = EpochSecondsFormat::STANDARD.read(text);
+            let _ = EpochSecondsFormat::STANDARD.try_read_str(text);
+            let _ = EpochSecondsFormat::STANDARD.read_value(text, |seconds| seconds);
+            let _ = EpochSecondsFormat::STANDARD.is_valid(text);
+        }
+        for text in [
+            "1798761600",
+            "-0",
+            "007",
+            "253402300800",
+            "1234567890123456789012",
+        ] {
+            let _ = EpochSecondsFormat::STANDARD.read(text);
+            let _ = EpochSecondsFormat::STANDARD.read_str(text);
         }
     });
     assert_eq!(allocations, 0);
     // Every check, of generated values, parts and texts under generated options, allocates
     // nothing, and nor does a write that is refused; what is checked is made before the count.
     let generated = generated();
+    let counts = EpochSecondsFormat::builder()
+        .max_digits(10)
+        .min(-1_000_000_000)
+        .build()
+        .unwrap();
     let ((checked, admitted), allocations) = count(|| {
         let (mut checked, mut admitted) = (0usize, 0usize);
         let mut nowhere = String::new();
@@ -125,6 +144,10 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
                 periods.try_read(text).is_some(),
                 dates.try_read_str(text).is_some(),
                 times.try_read_value(text, |_, _, _, _, _, _| ()).is_some(),
+                counts.is_writable(s.nanoseconds() / 1_000_000_000),
+                counts.is_writable_str(text),
+                counts.is_valid(text),
+                counts.try_read(text).is_some(),
             ];
             checked += answers.len();
             admitted += answers.iter().filter(|answer| **answer).count();
@@ -135,6 +158,9 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
             if !moments.is_writable(dt) {
                 assert!(moments.write(&mut nowhere, dt).is_err());
             }
+            if !counts.is_writable(s.nanoseconds()) {
+                assert!(counts.write(&mut nowhere, s.nanoseconds()).is_err());
+            }
             if !periods.is_writable_str(text) {
                 assert!(periods.write_str(&mut nowhere, text).is_err());
             }
@@ -143,7 +169,7 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         (checked, admitted)
     });
     assert_eq!(allocations, 0);
-    assert_eq!(checked, 19 * 2000);
+    assert_eq!(checked, 23 * 2000);
     // Some of each answer: the figures are those of the generator's seed.
     println!("{checked} checks, {admitted} admitted");
     assert!(
@@ -172,7 +198,12 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         let _ = times.is_writable(moment.time());
         let _ = format.is_writable_parts(5);
         let _ = DurationFormat::STANDARD.is_writable_str("P1D");
+        let _ = EpochSecondsFormat::STANDARD.write(&mut text, i64::MAX);
+        let _ = EpochSecondsFormat::STANDARD.is_writable(-1);
         assert!(text.is_empty() && octets.is_empty());
+        EpochSecondsFormat::STANDARD
+            .write(&mut octets, -1_798_761_600)
+            .unwrap();
         DateTimeFormat::STANDARD.write(&mut text, moment).unwrap();
         DateTimeFormat::STANDARD.write(&mut octets, moment).unwrap();
         DurationFormat::STANDARD.write(&mut text, day).unwrap();
@@ -185,7 +216,10 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
     });
     assert_eq!(allocations, 0);
     assert_eq!(text, "2026-01-01T10:00:00.123456789+10:30PT24H2026-01-01");
-    assert_eq!(octets, b"2026-01-01T10:00:00.123456789+10:30-P1Y2M");
+    assert_eq!(
+        octets,
+        b"-17987616002026-01-01T10:00:00.123456789+10:30-P1Y2M"
+    );
     // A write into a sink with no room allocates what it grows by: once.
     let mut empty = String::new();
     let (_, allocations) = count(|| DateTimeFormat::STANDARD.write(&mut empty, moment).unwrap());

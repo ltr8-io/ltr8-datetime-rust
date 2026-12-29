@@ -41,8 +41,16 @@ Added:
 - `Bound { constraint, bound }`, of either error: which bound or step, and the format's own, in its
   type, a `DateTimeBound` or a `SpanBound`.
 - `FractionDigits { bound }`, of either error: the format's `fraction_digits`.
-- `Unwritable { reason }`, of either error, which a write of parts that make no value gives, with
-  the `RangeError` of the value's constructor.
+- `Unwritable { reason }`, of either error, which a write of parts that make no value gives,
+  with the `RangeError` of the value's constructor.
+- `EpochSecondsFormat` and `EpochSecondsFormatBuilder`: a count of seconds from the epoch,
+  `["-"] 1*DIGIT`, read as an `i64` and written from one, with the options `allow_leading_zeros`,
+  `max_digits`, `min_length`, `max_length`, `min`, `exclusive_min`, `max` and `exclusive_max`. A
+  side with no bound set holds the counts of the years 0000 to 9999 (Refs
+  ltr8-io/ltr8-datetime#58).
+- `OffsetDateTime::from_epoch_seconds`, the date-time of a count at the unknown offset.
+- `Length { constraint, count, bound }` of a `DateTimeParserError`, which a count of seconds
+  gives, and `DateTimeBound::EpochSeconds`, a count's bound.
 
 Changed:
 
@@ -57,8 +65,10 @@ Changed:
   "the value is before min, 2026-01-01".
 - `read` of a text refused for its length counts the text's code points, for the error's count;
   `try_read` and `is_valid` count none.
-- The suite is read at ltr8-io/ltr8-datetime's `53db188`, of 6,815 cases in 33 files. The port
-  declares `epoch_seconds` lacking, the format of a count of seconds, and skips its 1,451 cases.
+- The suite is read at ltr8-io/ltr8-datetime's `53db188`, of 6,815 cases in 33 files, and 6,759
+  are run. The port declares `FRACTION` lacking too, the write of an instant with a fraction of a
+  second, since a count is an `i64`; the 56 skipped are its 15 and `lone_surrogates` 27, `YEAR` 8,
+  `MAGNITUDE` 4 and `MONTHS_RANGE` 2, of the capabilities 1.0.0 declared.
 
 ## 1.0.0 - 2026-12-17
 

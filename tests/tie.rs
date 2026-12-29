@@ -7,7 +7,8 @@
 
 use ltr8_datetime::{
     BuildError, Date, DateFormat, DateTimeFormat, DateTimeParserError, Duration, DurationFormat,
-    OffsetDateTime, OffsetTime, Period, PeriodFormat, SpanParserError, TimeFormat, ZReading,
+    EpochSecondsFormat, OffsetDateTime, OffsetTime, Period, PeriodFormat, SpanParserError,
+    TimeFormat, ZReading,
 };
 
 /// The facets a schema gives a type of this library, as a serializer holds them.
@@ -201,6 +202,24 @@ impl Bound for Civil {
     }
 }
 
+/// A caller's own type of an instant, a count of seconds, bound by the value function.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct UnixTime(i64);
+
+impl Bound for UnixTime {
+    fn bind(facets: Facets) -> Result<Binding<Self>, BuildError> {
+        let mut builder = EpochSecondsFormat::builder();
+        if let Some(max) = facets.max_length {
+            builder = builder.max_length(max);
+        }
+        let format = builder.build()?;
+        Ok(bind(
+            move |text| format.read_value(text, UnixTime),
+            move |sink, time: &UnixTime| format.write(sink, time.0),
+        ))
+    }
+}
+
 /// Reads the text by the type's binding, writes the value back by it, and answers both.
 fn round<V: Bound>(facets: Facets, text: &str) -> Result<(V, String), FieldError> {
     let binding = V::bind(facets).expect("facets that make a format");
@@ -247,6 +266,10 @@ fn each_type_is_bound_by_its_one_read_and_write() {
             "2026-12-15t09:30:00.50z".to_owned(),
             "2026-12-15t09:30:00.50z".to_owned()
         ))
+    );
+    assert_eq!(
+        round::<UnixTime>(plain, "-0"),
+        Ok((UnixTime(0), "0".to_owned()))
     );
     assert_eq!(
         round::<Civil>(plain, "0000-02-29"),
@@ -304,6 +327,16 @@ fn a_refusal_is_the_callers_own_error_holding_its_text() {
         Refused::DateTime(DateTimeParserError::Unwritable { .. })
     ));
     assert_eq!(sink, "");
+    let refused = round::<UnixTime>(short, "1798761600").unwrap_err();
+    assert_eq!(refused.text.as_deref(), Some("1798761600"));
+    assert!(matches!(
+        refused.error,
+        Refused::DateTime(DateTimeParserError::Length {
+            count: 10,
+            bound: 3,
+            ..
+        })
+    ));
     // Facets that make no format are the caller's to report.
     let none = Facets {
         fraction_digits: Some(10),

@@ -1,10 +1,11 @@
 # ltr8-datetime-rust
 
 `ltr8-datetime` is a Rust library that reads and writes a date, a time with its offset, a date-time
-with its offset, a duration and a period. The first three are
+with its offset, a duration, a period and a count of seconds from the epoch. The first three are
 [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339)'s. The duration is XML Schema 1.1 Part 2's
 `dayTimeDuration`, with RFC 3339 appendix A's `dur-week` added, and the period is its
-`yearMonthDuration`. A format reads each strictly, refuses a text with a reason and a place, and
+`yearMonthDuration`. The count is POSIX's Seconds Since the Epoch, signed as RFC 9651's Date is. A
+format reads each strictly, refuses a text with a reason and a place, and
 writes a value under the same options. It has one dependency, of the same family,
 `ltr8-unicode-units`, which counts a length in code points. It needs no standard library, but it
 needs `alloc`, for the `String` and the `Vec<u8>` it writes into, and so a `no_std` program needs a
@@ -163,14 +164,14 @@ fn main() {
 
 ## The formats
 
-`DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat` and `PeriodFormat` each read one
-type and write it, under one set of options. A format is named after the hub's name for what it
-reads, the same in every language: `TimeFormat` reads an `OffsetTime`, and `DateTimeFormat` an
-`OffsetDateTime`. A format is a small `Copy` value of its options, `STANDARD` is the one of no
-option and the `Default`, and `builder()` gives a builder whose setters and `build()` are `const`,
-so a `static` holds a format of any options. Each accessor answers the option in force, a default
-included: `max_length()` is 64 where none was given, and two formats of the same options in force
-are equal.
+`DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat` and
+`EpochSecondsFormat` each read one type and write it, under one set of options. A format is named
+after the hub's name for what it reads, the same in every language: `TimeFormat` reads an
+`OffsetTime`, and `DateTimeFormat` an `OffsetDateTime`. A format is a small `Copy` value of its
+options, `STANDARD` is the one of no option and the `Default`, and `builder()` gives a builder whose
+setters and `build()` are `const`, so a `static` holds a format of any options. Each accessor
+answers the option in force, a default included: `max_length()` is 64 where none was given, and two
+formats of the same options in force are equal.
 
 | Call | What it does |
 |---|---|
@@ -188,16 +189,17 @@ are equal.
 The parts are those of the value's accessors: a date's `(year: u16, month: u8, day: u8)`; a time's
 `(hour: u8, minute: u8, second: u8, nanosecond: u32, offset_minutes: i16, unknown_offset: bool)`; a
 date-time's date parts then its time parts; a duration's `nanoseconds: i64`; and a period's
-`months: i32`.
+`months: i32`. A count of seconds is an `i64`, which `read` answers and `write` takes: it has no
+parts but itself, and so no `write_parts`.
 
 **The write rule.** A value that a format reads, its write writes, to a text its read gives back as
 an equal value; what it would refuse to read, it refuses to write, with the same error. A write
 spells a value one way, and the README states each (What is read); a refused write appends nothing.
-The one exception is a bound on the length of a duration's or a period's text, since a read admits
-many spellings of one value and a write makes one: `P1D` reads under a `max_length` of 3, and its
-write, `PT24H`, is refused as `Length` with the count 5. A time and a date-time are written under
-the format's `z_reading`. `Display` is the one spelling of a value under `Rfc9557`, held to no
-option, and `FromStr` is the read of `STANDARD`.
+The one exception is a bound on the length of a duration's, a period's or a count's text, or on a
+count's digits, since a read admits many spellings of one value and a write makes one: `P1D` reads
+under a `max_length` of 3, and its write, `PT24H`, is refused as `Length` with the count 5. A time
+and a date-time are written under the format's `z_reading`. `Display` is the one spelling of a value
+under `Rfc9557`, held to no option, and `FromStr` is the read of `STANDARD`.
 
 ## The public surface
 
@@ -209,8 +211,10 @@ option, and `FromStr` is the read of `STANDARD`.
 | `ZReading` | How a `Z` is read and written: `Rfc9557`, the default, or `Rfc3339` |
 | `Duration` | A signed length of time, to the nanosecond, up to 2^63 - 1 either way. `from_nanoseconds(n)`, `nanoseconds()`, `Ord` |
 | `Period` | A signed number of months, a whole `i32`. `from_months(n)`, `months()`, `Ord` |
+| `OffsetDateTime::from_epoch_seconds(seconds)` | The date-time of a count of seconds, at the unknown offset, in the years 0000 to 9999, or `RangeError::Year` |
 | `FromStr`, `Display` | On each of the five: the read of the standard format, and the one text of a value |
 | `DateFormat`, `TimeFormat`, `DateTimeFormat`, `DurationFormat`, `PeriodFormat`, each with `STANDARD`, `builder()` and a `...FormatBuilder` | A reader and writer with options: the bounds `min`, `exclusive_min`, `max`, `exclusive_max`; on a time, a date-time and a duration `fraction_digits`; on a time and a date-time `z_reading`; on a duration and a period `min_length`, `max_length` and `multiple_of`; and `build()` |
+| `EpochSecondsFormat`, with `STANDARD`, `builder()` and an `EpochSecondsFormatBuilder` | A reader and writer of a count of seconds, an `i64`, with the options `allow_leading_zeros`, `max_digits`, `min_length`, `max_length` and the four bounds, each an `i64` |
 | `Sink` | What a write appends to: `String` or `Vec<u8>`, and nothing else |
 | `DateTimeParserError`, `SpanParserError`, `DateTimeReason`, `SpanReason`, `Constraint`, `DateTimeBound`, `SpanBound`, `Limit`, `RangeError`, `BuildError` | Why a text or a value is refused, which option is broken and its bound, which limit is passed, why a value cannot be made, and why options make no format |
 
@@ -261,6 +265,15 @@ The parsers and the values' reads are gone; each is a call on a format.
 - **A period** is `[-]P` and `nY`, `nM`, in that order, in whole numbers. Its value is a number of
   months, from -2^31 to 2^31 - 1, and a text past it passes the limit `MonthsRange`. It is written
   as years and months, and zero is `P0M`.
+- **A count of seconds** is `["-"] 1*DIGIT`: an optional `-` and ASCII digits, a count of seconds
+  from 1970-01-01T00:00:00Z with no leap second counted, each day of 86,400. A leading zero is
+  refused unless `allow_leading_zeros` is set, and `-0` is 0. It has no `+`, no fraction and no
+  exponent. Where no bound is set, a count is of the years 0000 to 9999, -62167219200 to
+  253402300799; a bound set takes the place of its side's default, and may be at most
+  999999999999999 either side of zero. A count past 64 bits is read, and refused for its bound. It
+  is written as `-` before a negative count and its digits, no leading zero, and `0` for zero.
+  `OffsetDateTime::from_epoch_seconds` makes the date-time of a count, at the unknown offset, so
+  that it is written ending `Z`.
 
 The fields are judged left to right, and the first fault is the one given: the form, then a
 fraction of too many digits, then the month, the day, the hour, the minute, the second, the offset's
@@ -320,16 +333,16 @@ is known, and a 0 that the host's value cannot tell from the unknown offset is t
 
 ## What it refuses
 
-A refusal is a `DateTimeParserError`, of a date, a time and a date-time, or a `SpanParserError`, of
-a duration and a period: what every read and write of a format answers when it refuses. Its kinds
-are the refusals the hub's `docs/surface.md` lists under A refusal: a text that is no value, a value
-or a length that the options refuse, a text past a limit, and a value that has no text. The refusal
-by an option is three variants, by the figure it holds:
+A refusal is a `DateTimeParserError`, of a date, a time, a date-time and a count of seconds, or a
+`SpanParserError`, of a duration and a period: what every read and write of a format answers when it
+refuses. Its kinds are the refusals the hub's `docs/surface.md` lists under A refusal: a text that
+is no value, a value or a length that the options refuse, a text past a limit, and a value that has
+no text. The refusal by an option is three variants, by the figure it holds:
 
 | Variant | What it is | Who gives it |
 |---|---|---|
-| `Syntax { reason, index }` | a text that is no value | a read, and `write_str` |
-| `Length { constraint, count, bound }` | a duration's or a period's text whose length the options refuse, in code points: `MinLength` or `MaxLength`, the length, and the bound in force | a read, `write_str`, and a write, whose count is of the text it would append |
+| `Syntax { reason, index }` | a text that is no value, or a count of more digits than `max_digits` | a read, and `write_str`; and a write of a count of too many digits, at the first digit past them in the text it would append |
+| `Length { constraint, count, bound }` | a duration's, a period's or a count's text whose length the options refuse, in code points: `MinLength` or `MaxLength`, the length, and the bound in force | a read, `write_str`, and a write, whose count is of the text it would append |
 | `Bound { constraint, bound }` | a value outside a bound or off the step: `Min`, `ExclusiveMin`, `Max`, `ExclusiveMax` or `MultipleOf`, and the format's bound in its own type, a `DateTimeBound` or a `SpanBound` | a read and every write |
 | `FractionDigits { bound }` | a fraction of more places than `fraction_digits`, and its figure | a read and every write |
 | `Limit { limit, bound, index }` | a text past a bound that no option moves, which a caller meets by storing the value another way or reading it with another reader | a read, and `write_str` |
@@ -340,10 +353,11 @@ date-time has no length limit, so a refused one may be a text of any length, rea
 that grows with it. The reasons of a date, time and date-time are `Digit`, `Separator`, `Offset`,
 `End`, `Trailing`, `Month`, `Day`, `Hour`, `Minute`, `Second`, `LeapSecond`, `OffsetHour` and
 `OffsetMinute`. Those of a duration and a period are `Digit`, `Designator`, `Component`, `Order`,
-`End`, `Trailing` and `Empty`. The limits are `FractionLength`, `Magnitude` and `MonthsRange`, and a
-`Limit`'s `bound` is the figure passed: 9 digits, `i64::MAX` nanoseconds, and `i32::MAX` or
-`i32::MIN` months, which is why it is an `i64`. Their names and indexes are the same in every port,
-and the hub's cases hold them.
+`End`, `Trailing` and `Empty`. A count of seconds has one, `Digit`: at the first character that no
+count holds there, a digit after a leading zero and a digit past `max_digits` among them. The limits
+are `FractionLength`, `Magnitude` and `MonthsRange`, and a `Limit`'s `bound` is the figure passed: 9
+digits, `i64::MAX` nanoseconds, and `i32::MAX` or `i32::MIN` months, which is why it is an `i64`.
+Their names and indexes are the same in every port, and the hub's cases hold them.
 
 **A refusal holds nothing of the text or the value.** Its message, its `Debug` and its fields have
 the reason, the index, the option and the option's own figure or bound, and never the text, so it is
@@ -351,24 +365,29 @@ safe to log. A refused write of a value hands no text: a caller who wants it spe
 `Display`. Every error, every variant and every reason is `#[non_exhaustive]`, and each is `Copy`. A
 minor version may add a reason or a kind; a caller that matches every one keeps a default arm.
 
+**A count of seconds** is refused as a date-time is, with `Length` beside: its bound is a
+`DateTimeBound::EpochSeconds`. Its form is judged after its length and before its bounds, and the
+digits that `max_digits` admits end where the text is refused, a digit or any other.
+
 **A value that is made, and not read,** is refused by `RangeError` where a field is out of range: a
 day the month does not have, an hour of 24, an offset past 23:59, an unknown offset that is not
 zero, a second of 60, `i64::MIN` nanoseconds, which has no negative.
 
 ## The limits
 
-A duration or a period of more than 64 code points is refused, read or written, and a caller can
-raise the limit, to 512 at most. A code point is a character of any width, and each maximal subpart
-of octets that are no UTF-8 counts one. The limit is the library's, and no standard's: a text of
-more is a case for a parser of one's own. A date, a time and a date-time have a length of their
-form, and no limit to set. A text of more than four times the limit in octets, or of fewer octets
-than a `min_length`, is judged from its length alone, so one of any size is refused at once and a
-text of 1 GiB that a caller holds is never touched by `try_read` or `is_valid`. A text between is
-read as far as the count needs. `read` counts the whole text only to make its `Length` error.
+A duration, a period or a count of seconds of more than 64 code points is refused, read or written,
+and a caller can raise the limit, to 512 at most. A code point is a character of any width, and each
+maximal subpart of octets that are no UTF-8 counts one. The limit is the library's, and no
+standard's: a text of more is a case for a parser of one's own. A date, a time and a date-time have
+a length of their form, and no limit to set. A text of more than four times the limit in octets, or
+of fewer octets than a `min_length`, is judged from its length alone, so one of any size is refused
+at once and a text of 1 GiB that a caller holds is never touched by `try_read` or `is_valid`. A text
+between is read as far as the count needs. `read` counts the whole text only to make its `Length`
+error.
 
 | Option | Admits | Where it is not set |
 |---|---|---|
-| `min_length` | a duration or period text of at least this many code points, 0 or more | any length |
+| `min_length` | a duration's, a period's or a count's text of at least this many code points, 0 or more | any length |
 | `max_length` | a text of at most this many code points, 1 to 512 | 64 |
 | `fraction_digits` | a fraction of no more places than this, 0 to 9 | nine |
 | `min` | a value at the bound or after it | any value |
@@ -377,6 +396,8 @@ read as far as the count needs. `read` counts the whole text only to make its `L
 | `exclusive_max` | a value before the bound | any value |
 | `multiple_of` | a duration or a period that is a multiple of a positive step | any value |
 | `z_reading` | no value: how a time's or a date-time's `Z` is read, `Rfc9557` or `Rfc3339` | `Rfc9557` |
+| `allow_leading_zeros` | a count of seconds led by zeros, as `007` and `-00` | refused |
+| `max_digits` | a count of at most this many digits as written, leading zeros among them and the sign not, 1 to 512 | any number |
 
 The options are judged in that order, a length before a fraction and a fraction before a bound, and
 a bound before a step, and a text that is no duration or period is refused for that after its length
@@ -385,8 +406,10 @@ instant, a duration by its signed length and a period by its signed months. A mu
 magnitude, so `-PT10S` is a multiple of `PT5S`.
 
 Options make no format where both `min` and `exclusive_min` or both `max` and `exclusive_max` are
-set, where the lower bound is above the upper or is level with it where either is exclusive, where
-`fraction_digits` is above 9, where `max_length` is 0 or above 512, where `min_length` is above
+set, where the lower bound is above the upper or is level with it where either is exclusive (of a
+count of seconds, the bound in force, a side's default included), where a count's bound is past
+999999999999999 either side, where `max_digits` is 0 or above 512, where `fraction_digits` is above
+9, where `max_length` is 0 or above 512, where `min_length` is above
 `max_length`, set or by default, or where `multiple_of` is not above zero. `build()` then gives a
 `BuildError` that says which. Options that admit nothing make a format. A `u64` cannot be below 0,
 so the options of a negative length or `fraction_digits` that other ports refuse cannot be
@@ -424,6 +447,10 @@ the best of five runs, with the answer checked before the clock starts and only 
 | a refusal for the length | a text of 256 octets of ASCII, counted for the error | 164 ns |
 | a refusal for the length | the dearest counted: 63 characters of four octets and `xyz`, 255 octets | 308 ns |
 | a write | a date-time, a duration, a period, into a `String` that has room | 51, 43, 35 ns |
+| a read | a count of seconds, `-62167219200` | 23 ns |
+| a read | a count of 512 code points, led by zeros, with `allow_leading_zeros` | 1.4 µs |
+| a write | a count of seconds, `-62167219200` | 23 ns |
+| a conversion | the date-time of a count, `OffsetDateTime::from_epoch_seconds` | 10 ns |
 
 The dearest text is a number of leading zeros: every digit is added to a sum that cannot overflow,
 at about 2 ns an octet, and a text of the limit costs a microsecond. A fault found before the
@@ -485,8 +512,10 @@ surface every port shares, and its
 where the ports differ on purpose. Its answers are held to the hub's conformance suite,
 [`conformance/cases/`](https://github.com/ltr8-io/ltr8-datetime/tree/main/conformance/cases), and
 to that suite's contract, its `README.md`. The standards it answers to are
-[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) for the dates and times, and
-[XML Schema 1.1 Part 2](https://www.w3.org/TR/xmlschema11-2/) for the durations and periods.
+[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) for the dates and times,
+[XML Schema 1.1 Part 2](https://www.w3.org/TR/xmlschema11-2/) for the durations and periods, and
+POSIX's Seconds Since the Epoch (POSIX.1-2024, XBD section 4.19) for a count of seconds, in the
+form [ltr8-io/ltr8-datetime#58](https://github.com/ltr8-io/ltr8-datetime/issues/58) rules.
 
 ## Licence
 

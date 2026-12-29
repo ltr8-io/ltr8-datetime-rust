@@ -1,12 +1,15 @@
-//! Reads and writes the dates and times of RFC 3339, and the durations and periods of XML Schema
-//! 1.1 Part 2 (`dayTimeDuration`, with RFC 3339 Appendix A's `dur-week` added, and
-//! `yearMonthDuration`).
+//! Reads and writes the dates and times of RFC 3339, the durations and periods of XML Schema 1.1
+//! Part 2 (`dayTimeDuration`, with RFC 3339 Appendix A's `dur-week` added, and
+//! `yearMonthDuration`), and a count of seconds from the epoch.
 //!
 //! - [`Date`], [`OffsetTime`] and [`OffsetDateTime`] are a calendar date, a time of day with its
 //!   offset, and a date-time with its offset, as RFC 3339 section 5.6 writes them.
 //! - [`Duration`] is an exact length of time, a signed count of nanoseconds, and [`Period`] a
 //!   number of calendar months. [`TryFrom`] converts a `Duration` to and from
 //!   `core::time::Duration`.
+//! - A count of seconds from 1970-01-01T00:00:00Z, POSIX's Seconds Since the Epoch, is an `i64`,
+//!   read and written by [`EpochSecondsFormat`]; [`OffsetDateTime::from_epoch_seconds`] makes its
+//!   date-time.
 //! - Each is read and written by a format ([`DateFormat`], [`TimeFormat`], [`DateTimeFormat`],
 //!   [`DurationFormat`], [`PeriodFormat`]), whose options bound the text and what is admitted,
 //!   and which writes into a [`Sink`]: a `String` or a `Vec<u8>`. A format is named after the
@@ -20,9 +23,9 @@
 //!
 //! A text is anything that gives its bytes, a `str` or octets that may be no UTF-8, and an index
 //! counts bytes. A read allocates nothing, and a write only what its sink grows by. Its one
-//! dependency is `ltr8-unicode-units`, which counts the length of a duration's and a period's
-//! text in code points. The library needs `alloc`: a `no_std` program that uses it needs a global
-//! allocator.
+//! dependency is `ltr8-unicode-units`, which counts the length of a duration's, a period's and a
+//! count's text in code points. The library needs `alloc`: a `no_std` program that uses it needs a
+//! global allocator.
 //!
 //! ```
 //! use ltr8_datetime::{DateTimeFormat, DurationFormat};
@@ -46,6 +49,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+mod epoch;
 mod error;
 mod format;
 mod read;
@@ -53,6 +57,7 @@ mod sink;
 mod value;
 mod write;
 
+pub use epoch::{EpochSecondsFormat, EpochSecondsFormatBuilder};
 pub use error::{
     BuildError, Constraint, DateTimeBound, DateTimeParserError, DateTimeReason, Limit, RangeError,
     SpanBound, SpanParserError, SpanReason,

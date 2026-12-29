@@ -4,7 +4,8 @@ A Rust library that reads and writes a date, a time with its offset, a date-time
 duration and a period, strictly.
 
 `src/read.rs` judges a text in one pass over its octets, `src/value.rs` holds the five values,
-`src/write.rs` spells their text on the stack, `src/format.rs` the formats, their options, the
+`src/write.rs` spells their text on the stack, `src/epoch.rs` the format of a count of seconds,
+`src/format.rs` the five other formats, their options, the
 judging of a length and of the options, and every read and write, `src/sink.rs` the sealed `Sink`
 a write appends to, `src/error.rs` the refusals, and `src/lib.rs` the exports.
 `examples/measure.rs` measures time.
@@ -142,14 +143,17 @@ major version is the project's, released in every port together under the hub's
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 1,451 of `epoch_seconds`, the 20 of
-  `lone_surrogates` and the 14 of the writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`**, which the
-  port declares it lacks: it has no format of a count of seconds, no `str` of Rust's holds a lone
-  surrogate, and no value of this library has a year past 9999, a duration past its range or a
-  period past it. The 511 of `octets` are counted, and those of the five formats run, since a read
-  takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by family, by format and in
-  all, and so is the README's table of capabilities. The 7 cases that state an option below 0 run
-  as refusals of the options, since a `u64` cannot hold one (`the_port_answers_every_case`). Each
+- **Every case of the hub's suite runs and passes, but the 27 of `lone_surrogates`, the 14 of the
+  writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`, and the 15 of `FRACTION`**, which the port
+  declares it lacks: no `str` of Rust's holds a lone surrogate, no value of this library has a year
+  past 9999, a duration past its range or a period past it, and a count of seconds is an `i64`,
+  which holds no fraction. The 511 of `octets` are counted, and those of the six formats run, since
+  a read takes bytes that are no UTF-8, and so are the 360 of `max_digits` (`tests/hub`). The
+  counts are asserted by family, by format and in all, and so is the README's table of
+  capabilities. The 10 cases that state an option below 0 run as refusals of the options, since a
+  `u64` cannot hold one (`the_port_answers_every_case`). A count is converted to its date-time
+  where a case states one (`date_time_asks`), and a value past the widest bounds is written by
+  `i64`'s `Display` and refused by the format of the widest bounds (`judge_value_written`). Each
   case is asked of every read of its format, which are held to agree, and of every write: an
   accepted value is written by value and by parts into a `String` and a `Vec<u8>`, read back, and
   its text written as given; a refused text's write as given is refused with the read's error; and
@@ -202,6 +206,10 @@ Each is easy to break silently; the test that holds it is named.
   a `String` and a `Vec<u8>`, by value and by parts
   (`a_write_appends_the_same_text_into_text_and_octets`), and a refused write appends nothing,
   parts that make no value refused as `Unwritable` (`a_refused_write_appends_nothing`).
+- **A count of seconds is read and written by its contract** (`tests/epoch_seconds.rs`, all its
+  tests): its form, its digits under `max_digits`, its length, its bounds with their defaults,
+  its options' checks at build, its write, and its conversion to a date-time over every day of the
+  years 0000 to 9999 (`a_count_converts_to_a_date_time_of_the_unknown_offset`).
 - **A caller binds each format by its one read and one write**, and its own type through the value
   function and the parts, with an error of its own made at the call (`tests/tie.rs`,
   `a_callers_own_error_holds_its_own_text`).
