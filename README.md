@@ -500,9 +500,18 @@ the policy in full.
 ## Origin
 
 `ltr8-datetime` is written for [TSON](https://tson.io) (Typed Schema Object Notation), whose values
-include dates, times and durations. It knows nothing of TSON and is useful without it. This port
-was written from the hub's documents and its conformance suite, and its answers were then checked
-against RFC 3339.
+include dates, times and durations. It knows nothing of TSON and is useful without it.
+
+This port was written from the documents of the hub,
+[ltr8-io/ltr8-datetime](https://github.com/ltr8-io/ltr8-datetime): its
+[`docs/surface.md`](https://github.com/ltr8-io/ltr8-datetime/blob/main/docs/surface.md), the
+surface every port shares, and its
+[`docs/differences.md`](https://github.com/ltr8-io/ltr8-datetime/blob/main/docs/differences.md),
+where the ports differ on purpose. Its answers are held to the hub's conformance suite,
+[`conformance/cases/`](https://github.com/ltr8-io/ltr8-datetime/tree/main/conformance/cases), and
+to that suite's contract, its `README.md`. The standards it answers to are
+[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) for the dates and times, and
+[XML Schema 1.1 Part 2](https://www.w3.org/TR/xmlschema11-2/) for the durations and periods.
 
 ## Licence
 

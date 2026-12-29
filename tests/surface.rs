@@ -16,6 +16,8 @@ fn plain<T: Copy + Clone + Eq + core::hash::Hash + core::fmt::Debug + Send + Syn
 fn unwinds<T: UnwindSafe + RefUnwindSafe>() {}
 fn shown<T: core::fmt::Display + core::str::FromStr>() {}
 
+/// Every value, format, builder, error and enum of the crate is named, and each bound is held when
+/// the test is compiled, before it runs: a type that loses one fails the build.
 #[test]
 fn each_type_is_plain_data() {
     plain::<Date>();
@@ -47,16 +49,33 @@ fn each_type_is_plain_data() {
     plain::<RangeError>();
     plain::<BuildError>();
     unwinds::<Date>();
+    unwinds::<OffsetTime>();
+    unwinds::<OffsetDateTime>();
+    unwinds::<Duration>();
+    unwinds::<Period>();
     unwinds::<ZReading>();
     unwinds::<DateFormat>();
     unwinds::<TimeFormat>();
     unwinds::<DateTimeFormat>();
-    unwinds::<PeriodFormat>();
-    unwinds::<OffsetDateTime>();
     unwinds::<DurationFormat>();
+    unwinds::<PeriodFormat>();
     unwinds::<EpochSecondsFormat>();
+    unwinds::<DateFormatBuilder>();
+    unwinds::<TimeFormatBuilder>();
+    unwinds::<DateTimeFormatBuilder>();
+    unwinds::<DurationFormatBuilder>();
+    unwinds::<PeriodFormatBuilder>();
+    unwinds::<EpochSecondsFormatBuilder>();
     unwinds::<DateTimeParserError>();
     unwinds::<SpanParserError>();
+    unwinds::<DateTimeReason>();
+    unwinds::<SpanReason>();
+    unwinds::<Constraint>();
+    unwinds::<Limit>();
+    unwinds::<DateTimeBound>();
+    unwinds::<SpanBound>();
+    unwinds::<RangeError>();
+    unwinds::<BuildError>();
     // The formats are `Default`, which is the standard one.
     assert_eq!(DateFormat::default(), DateFormat::STANDARD);
     assert_eq!(TimeFormat::default(), TimeFormat::STANDARD);
