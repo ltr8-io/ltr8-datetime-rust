@@ -302,6 +302,59 @@ fn words_of(port: &Port) -> [(&'static str, &str); 3] {
 /// The octets the words spell: themselves, each run of six base16 digits or more read at each of
 /// its two alignments, and each decimal list of three octets or more, as `Debug` of a slice
 /// writes it.
+/// The spellings of a character outside printable ASCII the leak hold looks for: itself, Rust's
+/// escapes, `\u{..}` and UTF-16's `\u....` in either case, `U+....`, and its decimal code point
+/// after `#` or as an HTML reference.
+pub fn character_forms(c: char) -> Vec<String> {
+    let n = u32::from(c);
+    let mut units = [0u16; 2];
+    let utf16 = c.encode_utf16(&mut units);
+    let mut forms = vec![
+        c.to_string(),
+        c.escape_debug().to_string(),
+        c.escape_unicode().to_string(),
+        format!("\\u{{{n:X}}}"),
+        spelt(utf16.iter(), |s, u| write!(s, "\\u{u:04x}")),
+        spelt(utf16.iter(), |s, u| write!(s, "\\u{u:04X}")),
+        format!("U+{n:04X}"),
+        format!("u+{n:04x}"),
+        format!("#{n}"),
+        format!("&#x{n:X};"),
+    ];
+    forms.dedup();
+    forms
+}
+
+/// The spellings of three octets, one of them outside printable ASCII, the leak hold looks for:
+/// `\x..` and hexadecimal joined by nothing, a space or a comma and a space, bare or after `0x`,
+/// in either case, and Rust's escape.
+pub fn octet_forms(window: &[u8]) -> Vec<String> {
+    let decimal: Vec<String> = window.iter().map(u8::to_string).collect();
+    let mut forms = vec![window.escape_ascii().to_string(), decimal.join(", ")];
+    for upper in [false, true] {
+        let hex = |b: &u8| {
+            if upper {
+                format!("{b:02X}")
+            } else {
+                format!("{b:02x}")
+            }
+        };
+        let each: Vec<String> = window.iter().map(hex).collect();
+        forms.push(
+            each.iter()
+                .map(|h| format!("\\x{h}"))
+                .collect::<Vec<_>>()
+                .concat(),
+        );
+        for join in ["", " ", ", "] {
+            forms.push(each.join(join));
+            let prefixed: Vec<String> = each.iter().map(|h| format!("0x{h}")).collect();
+            forms.push(prefixed.join(join));
+        }
+    }
+    forms
+}
+
 /// Whether every place the words hold the run lies within a figure of the refusal the words
 /// spell whole, as a part of a bound's text: the figure's, and none of the input's own.
 fn within_figures(words: &[u8], run: &[u8], figures: &BTreeSet<Vec<u8>>) -> bool {
@@ -511,67 +564,43 @@ pub fn leak_faults(
     {
         figure(f);
     }
-    for (what, words) in words_of(port) {
-        let escaped = words.contains('\\');
-        // Each character outside printable ASCII, as itself or escaped: none where the words are
-        // ASCII and hold no escape.
-        if !words.is_ascii() || escaped {
-            'characters: for item in &source.items {
-                let Ok(text) = std::str::from_utf8(&item.octets) else {
-                    continue;
-                };
-                for c in text.chars() {
-                    if (' '..='~').contains(&c) {
-                        continue;
-                    }
-                    let mut forms = vec![
-                        c.to_string(),
-                        c.escape_debug().to_string(),
-                        c.escape_unicode().to_string(),
-                    ];
-                    let mut units = [0u16; 2];
-                    let utf16 = spelt(c.encode_utf16(&mut units).iter(), |s, u| {
-                        write!(s, "\\u{u:04x}")
-                    });
-                    forms.push(utf16);
-                    if c == '\n' && what == "its pretty Debug" {
-                        forms.remove(0);
-                    }
-                    let held = forms.iter().any(|f| words.contains(f.as_str()));
-                    if held && !stated.contains(&c.to_string()) {
-                        fault(
-                            &mut faults,
-                            format!(
-                                "refusal: {what} holds a character of the input outside \
-                                 printable ASCII"
-                            ),
-                        );
-                        break 'characters;
-                    }
+    let mut characters: Vec<(char, Vec<String>)> = Vec::new();
+    let mut windows: Vec<Vec<String>> = Vec::new();
+    for item in &source.items {
+        if let Ok(text) = std::str::from_utf8(&item.octets) {
+            for c in text.chars() {
+                let printable = (' '..='~').contains(&c);
+                if !printable && !stated.contains(c) && !characters.iter().any(|(d, _)| *d == c) {
+                    characters.push((c, character_forms(c)));
                 }
             }
         }
-        // Each run of three octets holding one outside printable ASCII, escaped.
-        if escaped {
-            'octets: for item in &source.items {
-                for window in item.octets.windows(3) {
-                    if window.iter().all(|b| (0x20..=0x7E).contains(b)) {
-                        continue;
-                    }
-                    let forms = [
-                        spelt(window.iter(), |s, b| write!(s, "\\x{b:02x}")),
-                        spelt(window.iter(), |s, b| write!(s, "\\x{b:02X}")),
-                        window.escape_ascii().to_string(),
-                    ];
-                    if forms.iter().any(|f| words.contains(f.as_str())) {
-                        fault(
-                            &mut faults,
-                            format!("refusal: {what} holds the octets of the input, spelt"),
-                        );
-                        break 'octets;
-                    }
-                }
+        for window in item.octets.windows(3) {
+            if !window.iter().all(|b| (0x20..=0x7E).contains(b)) {
+                windows.push(octet_forms(window));
             }
+        }
+    }
+    for (what, words) in words_of(port) {
+        // Each character outside printable ASCII, as itself or spelt, and each run of three
+        // octets holding one, spelt: none to look for where the input is printable ASCII.
+        for (c, forms) in &characters {
+            let skip = usize::from(*c == '\n' && what == "its pretty Debug");
+            if forms[skip..].iter().any(|f| words.contains(f.as_str())) {
+                fault(
+                    &mut faults,
+                    format!(
+                        "refusal: {what} holds a character of the input outside printable ASCII"
+                    ),
+                );
+                break;
+            }
+        }
+        if windows.iter().flatten().any(|f| words.contains(f.as_str())) {
+            fault(
+                &mut faults,
+                format!("refusal: {what} holds the octets of the input, spelt"),
+            );
         }
         // Each run the input and the words share, as they hold it, in base16, or as a list: the
         // input's only where it moves with the input.

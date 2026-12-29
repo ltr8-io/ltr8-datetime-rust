@@ -19,7 +19,8 @@ mod counts;
 use crate::asks;
 use crate::reader::adapter::{
     Adapter, Handed, Kind, Listing, Made, MadeRefusal, Member, Options, Pin, PortError, Refusal,
-    Said, Section, WriteEntry, WriteText, any_shape, boolean_shape, integer_shape, text_shape,
+    Said, Section, Unstated, WriteEntry, WriteText, any_shape, boolean_shape, integer_shape,
+    text_shape,
 };
 use crate::reader::json::Json;
 use crate::reader::judge::{Asks, Format};
@@ -430,7 +431,7 @@ struct Opts {
     multiple_of: Option<Json>,
 }
 
-const UNSTATED: &str = "an option below 0, which no u64 holds, so that no program can give it";
+const UNSTATED: Unstated = Unstated::BelowZero { ty: "u64" };
 
 /// The options read, or none where one is below 0, which no `u64` of the library's holds.
 fn opts(options: Option<&Options>) -> Option<Opts> {

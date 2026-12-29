@@ -141,3 +141,21 @@ pub fn octet(text: &str) -> Result<Octet, TextError> {
             index: 0,
         })
 }
+
+/// A reader of an octet's decimal digits, of a text or of its UTF-8: one method that takes both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OctetReader;
+
+impl OctetReader {
+    /// The octet the digits give, as `octet` reads it; octets that are no UTF-8 are refused at
+    /// the first octet out of place.
+    pub fn read<T: AsRef<[u8]> + ?Sized>(&self, text: &T) -> Result<Octet, TextError> {
+        match std::str::from_utf8(text.as_ref()) {
+            Ok(text) => octet(text),
+            Err(e) => Err(TextError::Syntax {
+                reason: Reason::NotDigit,
+                index: e.valid_up_to(),
+            }),
+        }
+    }
+}

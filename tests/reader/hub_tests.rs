@@ -99,6 +99,13 @@ pub fn the_suite_passes(make: fn() -> Adapter) {
     let line = run::judged_once(&hub).line.clone();
     println!("{}", line.text());
     if let Some(path) = std::env::var_os("LTR8_WRITE_COUNTS") {
+        let grown = run::grown(&adapter.counts, &line);
+        if !grown.is_empty() && std::env::var_os("LTR8_COUNTS_MAY_GROW").is_none() {
+            panic!(
+                "the counts are not written: what the adapter leaves out grew, which \
+                 LTR8_COUNTS_MAY_GROW=1 allows: {grown:?}"
+            );
+        }
         fs::write(path, line.counts_text()).expect("the counts are written");
     }
     if !line.ok() {
@@ -269,6 +276,36 @@ pub fn a_checkout_changed_from_its_commit_is_a_fault(make: fn() -> Adapter) {
         "a change hidden from git status gave {:?}",
         hub.faults
     );
+    // A case file deleted, which `skip-worktree` hides from `git status`.
+    let deleted = TempDir::new("deleted");
+    copy_dir(&root, &deleted.path);
+    let file = fs::read_dir(deleted.path.join("conformance/cases"))
+        .expect("the suite")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .min()
+        .expect("a case file");
+    let path = format!("conformance/cases/{file}");
+    git(&deleted.path, &["update-index", "--skip-worktree", &path]).expect("the file hidden");
+    fs::remove_file(deleted.path.join(&path)).expect("the file deleted");
+    let shown = git(
+        &deleted.path,
+        &["status", "--porcelain", "--", "conformance"],
+    )
+    .unwrap_or_default();
+    assert!(
+        shown.trim().is_empty(),
+        "git shows the hidden deletion: {shown}"
+    );
+    let hub = open_hub_at(adapter, &deleted.path, Plant::default(), None);
+    assert!(
+        hub.faults
+            .iter()
+            .any(|f| f.contains("differs from its commit")),
+        "a deletion hidden from git status gave {:?}",
+        hub.faults
+    );
     // A file added to the suite.
     let added = TempDir::new("added");
     copy_dir(&root, &added.path);
@@ -336,6 +373,7 @@ pub struct ToolPlants {
 pub fn tool_plants(adapter: &Adapter, root: &Path) -> ToolPlants {
     let root = root.to_path_buf();
     let original = open_hub_at(adapter, &root, Plant::default(), None);
+    let ids: BTreeSet<&str> = original.cases().map(|c| c.id.as_str()).collect();
     let cases = root.join("conformance/cases");
     let files: BTreeSet<String> = fs::read_dir(&cases)
         .expect("the suite")
@@ -398,32 +436,58 @@ pub fn tool_plants(adapter: &Adapter, root: &Path) -> ToolPlants {
             }
             fs::write(&into, one).expect("the plant written");
             let hub = open_hub_at(adapter, &copy.path, Plant::default(), Some(&root));
-            let mut found = hub.faults.clone();
-            if found.is_empty() {
-                // The cases of the planted file first, and the whole run where they pass.
-                let places: Vec<usize> = hub
-                    .families
+            // The run names the plant: the case planted and no other, or, of a plant of a file
+            // or of the README, that file or a case the note names.
+            let named: Vec<String> = note
+                .split([' ', ',', ':', '(', ')'])
+                .filter(|w| ids.contains(*w))
+                .map(str::to_string)
+                .collect();
+            let names = |words: &String| match &id {
+                Some(id) => words.contains(id.as_str()),
+                None => words.contains(file.as_str()) || named.iter().any(|n| words.contains(n)),
+            };
+            let places: Vec<usize> = hub
+                .families
+                .iter()
+                .flat_map(|f| f.cases.iter().map(move |c| (f, c)))
+                .enumerate()
+                .filter(|(_, (f, _))| f.name == file)
+                .map(|(at, _)| at)
+                .collect();
+            let line = run::run_some(&hub, &places);
+            let failing: BTreeSet<&String> = line.failed.keys().collect();
+            let held_here = hub.faults.iter().any(names)
+                || (id.is_none() && file == "README.md" && !hub.faults.is_empty())
+                || line.faults.iter().any(names)
+                || match &id {
+                    Some(id) => failing == BTreeSet::from([id]),
+                    None => !failing.is_empty(),
+                };
+            // A plant that changes which cases a capability marks, and no answer, is named by the
+            // README's count of the cases the capability marks, and by no case.
+            let by_count = failing.is_empty()
+                && line
+                    .faults
                     .iter()
-                    .flat_map(|f| f.cases.iter().map(move |c| (f, c)))
-                    .enumerate()
-                    .filter(|(_, (f, c))| {
-                        f.name == file && id.as_ref().is_none_or(|id| &c.id == id)
-                    })
-                    .map(|(at, _)| at)
-                    .collect();
-                let line = run::run_some(&hub, &places);
-                found.extend(line.faults);
-                found.extend(line.failed.keys().cloned());
-                if found.is_empty() {
-                    let line = run::run(&hub, true);
-                    found.extend(line.faults);
-                    found.extend(line.failed.keys().cloned());
-                }
-            }
-            if found.is_empty() {
+                    .chain(&hub.faults)
+                    .all(|f| f.starts_with("the capability ") && f.contains(" marks "))
+                && !line.faults.is_empty();
+            if held_here {
+                held += 1;
+            } else if by_count {
+                unproved.push(format!(
+                    "{kind}: {note}: held by the README's count of a capability's cases alone, \
+                     which names no case: {:?}",
+                    line.faults
+                ));
+            } else if failing.is_empty() && line.faults.is_empty() && hub.faults.is_empty() {
                 failed.push(format!("{kind}: {note}: the run passed"));
             } else {
-                held += 1;
+                failed.push(format!(
+                    "{kind}: {note}: the run failed {failing:?} and {:?}, not the plant alone",
+                    line.faults
+                ));
             }
         }
     }
@@ -496,8 +560,11 @@ fn tables_outside(text: &str) -> Vec<(String, Vec<usize>, Vec<String>)> {
         } else if let Some(h) = line.strip_prefix("## ") {
             heading = h.to_string();
         }
-        let header =
-            line.starts_with('|') && lines.get(at + 1).is_some_and(|l| l.starts_with("|---"));
+        // A table's rule is `|---|` or `| --- |`, as the README's reader takes either.
+        let rule = |l: &str| {
+            l.starts_with('|') && l.contains('-') && l.chars().all(|c| "|-: ".contains(c))
+        };
+        let header = line.starts_with('|') && lines.get(at + 1).is_some_and(|l| rule(l));
         if !inside && header {
             let cells: Vec<String> = line
                 .trim_matches('|')
@@ -854,7 +921,60 @@ pub fn each_entry_planted_wrong_fails(make: fn() -> Adapter) {
 }
 
 /// The plants of a refusal's figures, each of a hold of its own.
-const REFUSAL_PLANTS: [(&str, fn(&mut Port)); 9] = [
+/// A count moved to `to` of what it was, in the refusal's figure, its field and its words alike,
+/// so that only the figure's own hold can tell it.
+fn count_to(p: &mut Port, to: Option<u64>) {
+    let was = p.said.count.map(|c| c.to_string());
+    p.said.count = to;
+    let now = to.map(|c| c.to_string());
+    p.fields
+        .retain(|(name, value)| name != "count" || Some(value) != was.as_ref());
+    if let Some(now) = &now {
+        p.fields.push(("count".into(), now.clone()));
+    }
+    if let (Some(was), Some(now)) = (&was, &now) {
+        for words in [&mut p.display, &mut p.debug, &mut p.pretty] {
+            *words = words.replace(was.as_str(), now);
+        }
+    }
+}
+
+/// An index moved to `to`, in the refusal's figure, its field and its words alike.
+fn index_to(p: &mut Port, to: Option<usize>) {
+    let was = p.said.index.map(|i| i.to_string());
+    p.said.index = to;
+    let now = to.map(|i| i.to_string());
+    p.fields
+        .retain(|(name, value)| name != "index" || Some(value) != was.as_ref());
+    if let Some(now) = &now {
+        p.fields.push(("index".into(), now.clone()));
+    }
+    if let (Some(was), Some(now)) = (&was, &now) {
+        for words in [&mut p.display, &mut p.debug, &mut p.pretty] {
+            *words = words.replace(was.as_str(), now);
+        }
+    }
+}
+
+/// A bound moved, a number in its figure, its field and its words alike.
+fn bound_to(p: &mut Port, to: Option<Value>) {
+    let was = p.said.bound.as_ref().map(Value::to_string);
+    p.said.bound = to.clone();
+    let now = to.as_ref().map(Value::to_string);
+    p.fields
+        .retain(|(name, value)| name != "bound" || Some(value) != was.as_ref());
+    if let Some(now) = &now {
+        p.fields.push(("bound".into(), now.clone()));
+    }
+    if let (Some(was), Some(now)) = (&was, &now) {
+        for words in [&mut p.display, &mut p.debug, &mut p.pretty] {
+            *words = words.replace(was.as_str(), now);
+        }
+    }
+}
+
+/// Each plant of a figure of a refusal, each one-sided, so that a hold of one side alone fails.
+const REFUSAL_PLANTS: [(&str, fn(&mut Port)); 18] = [
     ("the kind", |p| {
         p.said.kind = if p.said.kind == Kind::Syntax {
             Kind::Constraint
@@ -863,14 +983,78 @@ const REFUSAL_PLANTS: [(&str, fn(&mut Port)); 9] = [
         }
     }),
     ("the name", |p| p.said.name.push_str("_PLANTED")),
-    ("the index", |p| {
-        p.said.index = Some(p.said.index.map_or(0, |i| i + 1))
+    ("the index moved up, and its field and words", |p| {
+        let to = p.said.index.map(|i| i + 1);
+        if to.is_some() {
+            index_to(p, to);
+        }
     }),
-    ("the count", |p| {
-        p.said.count = Some(p.said.count.map_or(0, |c| c + 1))
+    ("the index moved down, and its field and words", |p| {
+        let to = p.said.index.filter(|i| *i > 0).map(|i| i - 1);
+        if to.is_some() {
+            index_to(p, to);
+        }
     }),
-    ("the bound", |p| p.said.bound = Some(Value::from("planted"))),
-    ("the crate's own", |p| p.type_name = "other_crate::Error"),
+    ("an index added where none is, and its field", |p| {
+        if p.said.index.is_none() {
+            index_to(p, Some(0));
+        }
+    }),
+    ("an index taken, and its field", |p| {
+        if p.said.index.is_some() {
+            index_to(p, None);
+        }
+    }),
+    ("the count moved up, and its field and words", |p| {
+        let to = p.said.count.map(|c| c + 1);
+        if to.is_some() {
+            count_to(p, to);
+        }
+    }),
+    ("the count moved down, and its field and words", |p| {
+        let to = p.said.count.map(|c| c.saturating_sub(1));
+        if to.is_some() {
+            count_to(p, to);
+        }
+    }),
+    ("the count set to the bound it names, and its field", |p| {
+        let to = p.said.bound.as_ref().and_then(Value::as_u64);
+        if p.said.count.is_some() && to.is_some() {
+            count_to(p, to);
+        }
+    }),
+    ("a count added where none is, and its field", |p| {
+        if p.said.count.is_none() {
+            count_to(p, Some(7));
+        }
+    }),
+    ("a count taken, and its field", |p| {
+        if p.said.count.is_some() {
+            count_to(p, None);
+        }
+    }),
+    ("the bound moved, and its field and words", |p| {
+        let to = p.said.bound.as_ref().and_then(Value::as_u64).map(|b| b + 1);
+        match to {
+            Some(to) => bound_to(p, Some(Value::from(to))),
+            None if p.said.bound.is_some() => p.said.bound = Some(Value::from("planted")),
+            None => {}
+        }
+    }),
+    ("a bound added where none is", |p| {
+        if p.said.bound.is_none() {
+            p.said.bound = Some(Value::from(0));
+        }
+    }),
+    ("a bound taken, and its field", |p| {
+        if p.said.bound.is_some() {
+            bound_to(p, None);
+        }
+    }),
+    ("another crate's type of the same name", |p| {
+        let short = super::adapter::short_type(p.type_name).to_string();
+        p.type_name = Box::leak(format!("other_crate::{short}").into_boxed_str());
+    }),
     ("the type and variant", |p| p.variant = "Planted".into()),
     ("no source", |p| p.sourceless = false),
     ("the adapter reads the error's fields", |p| {
@@ -1122,7 +1306,8 @@ pub fn a_refusal_from_a_quiet_read_or_a_check_fails(make: fn() -> Adapter) {
     assert!(held > 0, "no quiet read or check was planted");
 }
 
-/// A ranged read that reads from the larger text's start, or to its end, fails.
+/// A ranged read that reads from the larger text's start, or to its end, fails; and so does a
+/// read of octets that checks the octets on one side of its range, which are no UTF-8.
 pub fn a_ranged_read_past_its_range_fails(make: fn() -> Adapter) {
     let adapter = &make();
     let mut hub = open_hub(adapter);
@@ -1134,7 +1319,12 @@ pub fn a_ranged_read_past_its_range_fails(make: fn() -> Adapter) {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    for reach in [Reach::FromStart, Reach::ToEnd] {
+    for reach in [
+        Reach::FromStart,
+        Reach::ToEnd,
+        Reach::CheckedBefore,
+        Reach::CheckedAfter,
+    ] {
         hub.plant = Plant {
             reach: Some(reach),
             ..Plant::default()
@@ -1162,6 +1352,12 @@ pub fn the_figures_of_the_adapter_are_held(make: fn() -> Adapter) {
     let mut moved = Vec::new();
     moved.push(Counts {
         run: adapter.counts.run + 1,
+        ..adapter.counts.clone()
+    });
+    let mut l: Vec<(&'static str, u64)> = adapter.counts.left_out.to_vec();
+    l.push(("a cause no run gives", 1));
+    moved.push(Counts {
+        left_out: leak(l),
         ..adapter.counts.clone()
     });
     if let Some((name, n)) = skipped.first() {
@@ -1205,7 +1401,7 @@ pub fn the_figures_of_the_adapter_are_held(make: fn() -> Adapter) {
         );
     }
     assert!(
-        moved.len() == 6,
+        moved.len() == 7,
         "the adapter states too few figures to move each"
     );
     let mut sections = Vec::new();

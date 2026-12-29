@@ -1,10 +1,25 @@
 //! The figures of a run of the hub's suite at its pin, as the reader counts them.
+//!
+//! No figure here holds an adapter that answers for the library itself, as an
+//! entry that calls the value function in its own code and not the library's
+//! read: that is the port's assessor's to read in `adapter.rs`.
 
 use crate::reader::adapter::Counts;
 
-/// The cases judged, those each declaration skips, and each question asked.
+/// What the adapter leaves out, by cause, first; then the cases judged, those each
+/// declaration skips, and each question asked.
 pub const COUNTS: Counts = Counts {
     run: 6869,
+    left_out: &[
+        (
+            "declined: the value's own writer, which no option bounds, of a value case",
+            76,
+        ),
+        (
+            "held by no format: an option below 0, which no u64 holds, so that no program can give it",
+            10,
+        ),
+    ],
     skipped: &[
         ("FRACTION", 17),
         ("MAGNITUDE", 5),
@@ -21,6 +36,10 @@ pub const COUNTS: Counts = Counts {
         (
             "date-time: a run of the input in its words, the crate's own",
             5652,
+        ),
+        (
+            "date-time: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            32,
         ),
         (
             "date-time: from_str(a range of a str in its own characters)",
@@ -96,10 +115,10 @@ pub const COUNTS: Counts = Counts {
         ("date-time: read_value(octets)", 1838),
         ("date-time: read_value(str)", 1644),
         ("date-time: rebuilt from its accessors", 1462),
-        ("date-time: to_string(String with room)", 171),
-        ("date-time: to_string(String)", 171),
-        ("date-time: to_string(Vec<u8> with room)", 171),
-        ("date-time: to_string(Vec<u8>)", 171),
+        ("date-time: to_string(String with room)", 139),
+        ("date-time: to_string(String)", 139),
+        ("date-time: to_string(Vec<u8> with room)", 139),
+        ("date-time: to_string(Vec<u8>)", 139),
         (
             "date-time: try_read(a range of a str in its own characters)",
             1642,
@@ -176,6 +195,10 @@ pub const COUNTS: Counts = Counts {
             640,
         ),
         (
+            "date: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            4,
+        ),
+        (
             "date: from_str(a range of a str in its own characters)",
             706,
         ),
@@ -239,10 +262,10 @@ pub const COUNTS: Counts = Counts {
         ("date: read_value(octets)", 1634),
         ("date: read_value(str)", 1500),
         ("date: rebuilt from its accessors", 904),
-        ("date: to_string(String with room)", 265),
-        ("date: to_string(String)", 265),
-        ("date: to_string(Vec<u8> with room)", 265),
-        ("date: to_string(Vec<u8>)", 265),
+        ("date: to_string(String with room)", 261),
+        ("date: to_string(String)", 261),
+        ("date: to_string(Vec<u8> with room)", 261),
+        ("date: to_string(Vec<u8>)", 261),
         (
             "date: try_read(a range of a str in its own characters)",
             1496,
@@ -304,6 +327,10 @@ pub const COUNTS: Counts = Counts {
         ("date: write_str(a str, Vec<u8> with room)", 1500),
         ("date: write_str(a str, Vec<u8>)", 1500),
         ("duration: STANDARD", 765),
+        (
+            "duration: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            15,
+        ),
         (
             "duration: from_str(a range of a str in its own characters)",
             633,
@@ -392,10 +419,10 @@ pub const COUNTS: Counts = Counts {
         ("duration: read_value(octets)", 1762),
         ("duration: read_value(str)", 1528),
         ("duration: rebuilt from its accessors", 1130),
-        ("duration: to_string(String with room)", 103),
-        ("duration: to_string(String)", 103),
-        ("duration: to_string(Vec<u8> with room)", 103),
-        ("duration: to_string(Vec<u8>)", 103),
+        ("duration: to_string(String with room)", 88),
+        ("duration: to_string(String)", 88),
+        ("duration: to_string(Vec<u8> with room)", 88),
+        ("duration: to_string(Vec<u8>)", 88),
         (
             "duration: try_read(a range of a str in its own characters)",
             1516,
@@ -671,6 +698,10 @@ pub const COUNTS: Counts = Counts {
         ("epoch-seconds: write_str(a str, Vec<u8>)", 1859),
         ("period: STANDARD", 405),
         (
+            "period: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            8,
+        ),
+        (
             "period: from_str(a range of a str in its own characters)",
             327,
         ),
@@ -752,10 +783,10 @@ pub const COUNTS: Counts = Counts {
         ("period: read_value(octets)", 959),
         ("period: read_value(str)", 815),
         ("period: rebuilt from its accessors", 629),
-        ("period: to_string(String with room)", 44),
-        ("period: to_string(String)", 44),
-        ("period: to_string(Vec<u8> with room)", 44),
-        ("period: to_string(Vec<u8>)", 44),
+        ("period: to_string(String with room)", 36),
+        ("period: to_string(String)", 36),
+        ("period: to_string(Vec<u8> with room)", 36),
+        ("period: to_string(Vec<u8>)", 36),
         (
             "period: try_read(a range of a str in its own characters)",
             807,
@@ -845,6 +876,10 @@ pub const COUNTS: Counts = Counts {
             344,
         ),
         (
+            "time: declined by to_string: the value's own writer, which no option bounds, of a value case",
+            17,
+        ),
+        (
             "time: from_str(a range of a str in its own characters)",
             836,
         ),
@@ -912,10 +947,10 @@ pub const COUNTS: Counts = Counts {
         ("time: read_value(octets)", 2458),
         ("time: read_value(str)", 2214),
         ("time: rebuilt from its accessors", 1718),
-        ("time: to_string(String with room)", 175),
-        ("time: to_string(String)", 175),
-        ("time: to_string(Vec<u8> with room)", 175),
-        ("time: to_string(Vec<u8>)", 175),
+        ("time: to_string(String with room)", 158),
+        ("time: to_string(String)", 158),
+        ("time: to_string(Vec<u8> with room)", 158),
+        ("time: to_string(Vec<u8>)", 158),
         (
             "time: try_read(a range of a str in its own characters)",
             2208,

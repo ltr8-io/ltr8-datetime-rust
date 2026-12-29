@@ -69,14 +69,16 @@ alone. `tests/hub/adapter.rs` is this port's adapter, the one file of the reader
 library, and `tests/hub/counts.rs` the figures of a run at the pin, which the run holds exactly;
 `LTR8_WRITE_COUNTS=<file> cargo test --test hub` writes them after a change. The test `hub` has a
 runner of its own, which runs every test or none: a filter, `--skip`, `--exact` and `--ignored` fail
-the run. Its tests plant wrong answers in the port's answers, in the README and, through the hub's
-own tool (`conformance/tools/ltr8cases.py plant`), in a copy of the suite, and fail unless the
-reader fails; and each hold of the reader, turned off by its name, is proved by a plant that passes
-only then (`each_hold_turned_off_lets_a_plant_pass`). The hub's tool runs on the Python that
-`LTR8_HUB_TOOLS_PYTHON` names, or `python3`, which must be 3.13 or later; an older one fails the
-tests that ask it. A copy is made under the temporary directory, which `TMPDIR` names. The tests
-build at `opt-level = 1`, by `[profile.test]` in `Cargo.toml`, which changes no build that a
-dependent of the crate makes; the test `hub` takes about 20 seconds on two threads.
+the run. So `cargo test <filter>` fails, at the target `hub`, whatever the filter matches elsewhere;
+a filter is given to one target, as `cargo test --lib <filter>` or `cargo test --test <name>
+<filter>`, and `--shuffle` is taken. Its tests plant wrong answers in the port's answers, in the
+README and, through the hub's own tool (`conformance/tools/ltr8cases.py plant`), in a copy of the
+suite, and fail unless the reader fails; and each hold of the reader, turned off by its name, is
+proved by a plant that passes only then (`each_hold_turned_off_lets_a_plant_pass`). The hub's tool
+runs on the Python that `LTR8_HUB_TOOLS_PYTHON` names, or `python3`, which must be 3.13 or later; an
+older one fails the tests that ask it. A copy is made under the temporary directory, which `TMPDIR`
+names. The tests build at `opt-level = 1`, by `[profile.test]` in `Cargo.toml`, which changes no
+build that a dependent of the crate makes; the test `hub` takes about 20 seconds on two threads.
 **Time is measured, and one test alone holds a clock** (a text of 1 GiB is refused in under 5 ms).
 `cargo build --release --example measure`, then `measure <what>`; the names are in the example. The
 README's figures are from it, and the dearest text is the duration of 512 octets led by zeros. Run

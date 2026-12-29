@@ -20,8 +20,8 @@ use super::adapter::{
 use super::json::{Json, file_text};
 use super::judge::{Asks, Format};
 use super::made_up_lib::{
-    Octet, Reason, TextError, digit_free, letters, letters_more_than, letters_with, octet,
-    utf8_text, write_digit_free,
+    Octet, OctetReader, Reason, TextError, digit_free, letters, letters_more_than, letters_with,
+    octet, utf8_text, write_digit_free,
 };
 use super::tool::{TempDir, git};
 use crate::asks;
@@ -378,12 +378,26 @@ fn digit_free_format(unit: Unit) -> Box<dyn Asks> {
     Box::new(f)
 }
 
-fn octet_format() -> Box<dyn Asks> {
+/// The octet format's reads: the reader's one method, of a text and of octets, each form asked.
+pub fn octet_reads() -> Vec<ReadEntry<OctetReader, Octet>> {
+    vec![
+        asks!(read_str, octet_fields => |f, t| f.read(t)),
+        asks!(read_octets, octet_fields => |f, t| f.read(t)),
+    ]
+}
+
+/// The octet format, its reads those given.
+pub fn octet_format_of(reads: Vec<ReadEntry<OctetReader, Octet>>) -> Box<dyn Asks> {
     let mut l = listing(&[], &["NOT_DIGIT", "ABOVE_255"]);
     l.value = Some(integer_shape);
-    let mut f = Format::new("octet", l, made, octet_of, octet_fields);
-    f.reads
-        .push(asks!(read_str, octet_fields => |f, t| octet(t)));
+    let mut f = Format::new(
+        "octet",
+        l,
+        |_| Made::Format(OctetReader),
+        octet_of,
+        octet_fields,
+    );
+    f.reads = reads;
     f.refusals = refusals();
     f.reaches = vec!["Reason"];
     Box::new(f)
@@ -392,6 +406,7 @@ fn octet_format() -> Box<dyn Asks> {
 /// The figures of a run of the made-up hub.
 pub const COUNTS: Counts = Counts {
     run: 15,
+    left_out: &[],
     skipped: &[],
     asked: &[
         (
@@ -441,12 +456,18 @@ pub const COUNTS: Counts = Counts {
         ("letters: letters_with(a range of a str)", 2),
         ("letters: letters_with(str)", 2),
         ("letters: make", 2),
-        ("octet: a run of the input in its words, the crate's own", 9),
-        ("octet: held by an altered read", 6),
+        (
+            "octet: a run of the input in its words, the crate's own",
+            18,
+        ),
+        ("octet: held by an altered read", 12),
         ("octet: make", 3),
-        ("octet: octet(a range of a str in its own characters)", 3),
-        ("octet: octet(a range of a str)", 3),
-        ("octet: octet(str)", 3),
+        ("octet: read(a range of a str in its own characters)", 3),
+        ("octet: read(a range of a str)", 3),
+        ("octet: read(a range of octets in its own characters)", 3),
+        ("octet: read(a range of octets)", 3),
+        ("octet: read(octets)", 3),
+        ("octet: read(str)", 3),
         ("utf8-text: held by an altered read", 3),
         ("utf8-text: make", 3),
         ("utf8-text: nothing to alter", 3),
@@ -477,7 +498,7 @@ pub fn adapter(hub: &MadeUpHub, unit: Unit) -> Adapter {
             letters_more_than_format(),
             utf8_text_format(),
             digit_free_format(unit),
-            octet_format(),
+            octet_format_of(octet_reads()),
         ],
         declared: vec![],
         own: vec![],
@@ -499,7 +520,10 @@ pub fn adapter(hub: &MadeUpHub, unit: Unit) -> Adapter {
         counts: COUNTS,
         untabled: vec![],
         uncased: vec![],
-        set_aside: vec![],
+        set_aside: vec![(
+            "octet",
+            "the function OctetReader::read calls, asked through it",
+        )],
         debug_by_hand: vec![],
         port_tests: vec![],
         value_members: vec![(

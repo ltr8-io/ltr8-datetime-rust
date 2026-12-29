@@ -225,7 +225,16 @@ fn items_of(body: &str) -> (BTreeSet<String>, Vec<String>) {
                 let rest = rest.strip_prefix("const fn ").map(|r| format!("fn {r}"));
                 let rest = rest.as_deref().unwrap_or(rest_of(body, i));
                 if let Some(name) = rest.strip_prefix("fn ") {
-                    names.insert(ident_after(name, 0));
+                    let ident = ident_after(name, 0);
+                    let signature = &name[..name.find(['{', ';']).unwrap_or(name.len())];
+                    for form in text_forms(signature) {
+                        names.insert(format!("{ident}({form})"));
+                    }
+                    let flat: String = signature.split_whitespace().collect();
+                    if flat.replace("&mutself", "").contains("&mut") {
+                        names.insert(format!("{ident}({SINK_FORM})"));
+                    }
+                    names.insert(ident);
                 } else if let Some(name) = rest.strip_prefix("const ") {
                     names.insert(ident_after(name, 0));
                 }
@@ -245,6 +254,29 @@ fn items_of(body: &str) -> (BTreeSet<String>, Vec<String>) {
     }
     (names, invoked)
 }
+
+/// The forms of a text a function's signature takes, each a member of its own that an entry
+/// asks or the adapter names unasked: `&str` and octets, of `AsRef<[u8]>`; `&str`, of `&str`
+/// or `AsRef<str>`; octets, of `&[u8]`.
+pub fn text_forms(signature: &str) -> Vec<&'static str> {
+    let flat: String = signature.split_whitespace().collect();
+    let bytes = flat.contains("AsRef<[u8]>");
+    let mut out = Vec::new();
+    if bytes || flat.contains("&str") || flat.contains("AsRef<str>") {
+        out.push(STR_FORM);
+    }
+    if bytes || flat.contains("&[u8]") {
+        out.push(OCTETS_FORM);
+    }
+    out
+}
+
+/// The forms of a text a read is asked in, as the members' names write them.
+pub const STR_FORM: &str = "&str";
+pub const OCTETS_FORM: &str = "octets";
+/// A function that takes a place to write into: no entry names it, and the adapter may not name
+/// it unasked, since the reader asks every write.
+pub const SINK_FORM: &str = "a sink";
 
 fn rest_of(body: &str, at: usize) -> &str {
     body[at + 3..].trim_start()
@@ -623,11 +655,28 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
         }
         for (ty, (entries, unasked)) in &of_type {
             let members = surface.members.get(ty).cloned().unwrap_or_default();
+            let sinks = |name: &str| format!("{name}({SINK_FORM})");
             for name in &members {
+                if name.ends_with(&format!("({SINK_FORM})")) {
+                    continue;
+                }
                 if !entries.contains(name.as_str()) && !unasked.contains(name.as_str()) {
                     faults.push(format!(
                         "the member {ty}::{name} is neither asked nor named unasked"
                     ));
+                }
+            }
+            // A member that reads a text or writes into a sink is asked of every case: none is
+            // unasked, whatever the adapter says of it.
+            if hub.on("a cause of an adapter") {
+                for name in unasked {
+                    let forms = [STR_FORM, OCTETS_FORM].map(|f| format!("{name}({f})"));
+                    if members.contains(&sinks(name)) || forms.iter().any(|f| members.contains(f)) {
+                        faults.push(format!(
+                            "the adapter names {ty}::{name} unasked, which reads a text or \
+                             writes into a sink, as every case asks"
+                        ));
+                    }
                 }
             }
             for name in entries.iter().chain(unasked.iter()) {
@@ -648,7 +697,8 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                 // A format of functions alone, as a library of no formats has: its type is the
                 // adapter's, and each entry is a function the crate exports.
                 for name in f.members().0 {
-                    if !surface.exports.contains(name) {
+                    // A function's forms are its signature's, which no export names.
+                    if !name.contains('(') && !surface.exports.contains(name) {
                         faults.push(format!(
                             "the adapter asks {name} of {}, which the crate does not export",
                             f.name()
@@ -681,7 +731,7 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
             };
             let named: BTreeSet<&str> = list.iter().map(|(n, _)| *n).collect();
             for name in &members {
-                if !named.contains(name.as_str()) {
+                if !named.contains(name.as_str()) && !name.contains('(') {
                     faults.push(format!(
                         "the member {ty}::{name} of a value is neither asked nor named unasked"
                     ));

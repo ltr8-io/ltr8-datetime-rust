@@ -13,7 +13,7 @@ use super::runner::{Run, Test, asked};
 use super::suite::{Plant, open_hub_at, pin_in};
 
 /// Every test of the reader's own, by its name.
-pub const TESTS: [Test; 11] = [
+pub const TESTS: [Test; 14] = [
     own(
         "the_runner_refuses_what_would_run_fewer_tests",
         the_runner_refuses_what_would_run_fewer_tests,
@@ -42,6 +42,18 @@ pub const TESTS: [Test; 11] = [
     own(
         "the_hub_s_tool_runs_on_a_python_of_3_13",
         the_hub_s_tool_runs_on_a_python_of_3_13,
+    ),
+    own(
+        "each_spelling_of_the_text_in_a_refusal_fails",
+        each_spelling_of_the_text_in_a_refusal_fails,
+    ),
+    own(
+        "a_declaration_and_an_index_cell_are_held_both_ways",
+        a_declaration_and_an_index_cell_are_held_both_ways,
+    ),
+    own(
+        "an_entry_is_held_by_the_form_of_its_text",
+        an_entry_is_held_by_the_form_of_its_text,
     ),
     own(
         "an_answer_is_compared_by_its_type_first",
@@ -92,6 +104,7 @@ pub fn the_runner_refuses_what_would_run_fewer_tests() {
     assert_eq!((taken.threads, taken.quiet, taken.list), (3, true, false));
     assert!(asked(&args(&["--test-threads", "0"])).is_err());
     assert!(asked(&args(&["--list"])).expect("a list").list);
+    assert!(asked(&args(&["--shuffle", "--shuffle-seed", "7"])).is_ok());
 }
 
 /// The words no shared file holds: each library's name, in each case and spelling a port gives
@@ -385,7 +398,7 @@ pub fn a_run_of_the_text_moving_with_it_fails_and_the_crate_s_words_pass() {
         ..Plant::default()
     });
     for (id, entry) in [
-        ("octets.octet.2", "octet(str)"),
+        ("octets.octet.2", "read(str)"),
         ("refusals.digit-free.3", "digit_free(str)"),
         ("refusals.digit-free.4", "write_digit_free(a str, String)"),
     ] {
@@ -534,4 +547,177 @@ pub fn an_answer_is_compared_by_its_type_first() {
     ] {
         assert!(!same_json(&a, &b), "{a} and {b} were taken alike");
     }
+}
+
+/// The characters of a text outside printable ASCII, where it is UTF-8.
+fn beyond_chars(read: &[u8]) -> Vec<char> {
+    String::from_utf8_lossy(read)
+        .chars()
+        .filter(|c| !(' '..='~').contains(c) && *c != char::REPLACEMENT_CHARACTER)
+        .collect()
+}
+
+/// Each spelling of a text that a refusal's message may hold, as a host's formatting writes it:
+/// of its characters outside printable ASCII, and of all its octets. Each is a row, and the next
+/// spelling found is one more.
+const SPELLINGS: [(&str, fn(&[u8]) -> String); 15] = [
+    ("the characters", |r| beyond_chars(r).into_iter().collect()),
+    ("{:?} of the characters", |r| {
+        beyond_chars(r)
+            .iter()
+            .map(|c| c.escape_debug().to_string())
+            .collect()
+    }),
+    ("\\u{..}", |r| {
+        beyond_chars(r)
+            .iter()
+            .map(|c| c.escape_unicode().to_string())
+            .collect()
+    }),
+    ("\\u{..} in upper case", |r| {
+        beyond_chars(r)
+            .iter()
+            .map(|c| format!("\\u{{{:X}}}", u32::from(*c)))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("UTF-16's \\u....", |r| {
+        let mut out = String::new();
+        for c in beyond_chars(r) {
+            let mut units = [0u16; 2];
+            for u in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{u:04x}"));
+            }
+        }
+        out
+    }),
+    ("U+....", |r| {
+        beyond_chars(r)
+            .iter()
+            .map(|c| format!("U+{:04X} ", u32::from(*c)))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("# and the decimal code point", |r| {
+        beyond_chars(r)
+            .iter()
+            .map(|c| format!("#{} ", u32::from(*c)))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("{:x?} of the octets", |r| format!("{:x?}", r)),
+    ("{:02X?} of the octets", |r| format!("{:02X?}", r)),
+    ("{:?} of the octets", |r| format!("{:?}", r)),
+    ("0x and the octets, spaced", |r| {
+        r.iter()
+            .map(|b| format!("0x{b:02x} "))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("the octets in hexadecimal", |r| {
+        r.iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("the octets in hexadecimal, spaced", |r| {
+        r.iter()
+            .map(|b| format!("{b:02X} "))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("\\x and the octets", |r| {
+        r.iter()
+            .map(|b| format!("\\x{b:02x}"))
+            .collect::<Vec<_>>()
+            .concat()
+    }),
+    ("the octets escaped", |r| r.escape_ascii().to_string()),
+];
+
+/// A refusal's message planted with each spelling of the input's part outside printable ASCII
+/// fails a case of a text beyond ASCII and a case of octets beyond it: `refusals.digit-free.1`,
+/// of a character past U+FFFF, and `refusals.utf8-text.2`, of octets that end inside one.
+pub fn each_spelling_of_the_text_in_a_refusal_fails() {
+    let mut passed = Vec::new();
+    for (what, spell) in SPELLINGS {
+        let planted = made_up_run(Plant {
+            leak_spelt: Some(spell),
+            ..Plant::default()
+        });
+        let leaked = |id: &str| {
+            planted
+                .iter()
+                .any(|f| f.starts_with(id) && f.contains("refusal: its message holds"))
+        };
+        if !leaked("refusals.digit-free.1") {
+            passed.push(format!("{what}, of a text"));
+        }
+        if what.contains("octets") && !leaked("refusals.utf8-text.2") {
+            passed.push(format!("{what}, of octets"));
+        }
+    }
+    assert!(
+        passed.is_empty(),
+        "spellings of the text that passed: {passed:#?}"
+    );
+}
+
+/// A capability the port declares it lacks, whose every case it answers as the hub states, is a
+/// fault; and a README's `index` cell is held to the adapter's listing, and so to the cases, of
+/// each of the contract's words for no index.
+pub fn a_declaration_and_an_index_cell_are_held_both_ways() {
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    adapter.declared = vec![("octets", "a plant: the port reads octets")];
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let line = run::run(&opened, true);
+    assert!(
+        line.faults
+            .iter()
+            .any(|f| f.contains("declares the port lacks octets")),
+        "a capability declared that the port answers passed: {:?}",
+        line.faults
+    );
+    let row =
+        "| `DIGIT` | `digit-free` | a digit, where the text is to hold none | that character |";
+    for word in super::readme::NO_INDEX {
+        let planted = made_up::README.replace(row, &row.replace("that character", word));
+        assert_ne!(planted, made_up::README);
+        let hub = MadeUpHub::new(Some(&planted));
+        let adapter = made_up::adapter(&hub, Unit::Utf16);
+        let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+        assert!(
+            opened
+                .faults
+                .iter()
+                .any(|f| f.contains("says DIGIT names no index")),
+            "an index cell of {word:?} passed: {:?}",
+            opened.faults
+        );
+    }
+}
+
+/// A method that takes a text as `&str` and as octets is asked in each form: the made-up
+/// reader's `read`, its read of octets left out while its read of a text stays, is a fault that
+/// names the form.
+pub fn an_entry_is_held_by_the_form_of_its_text() {
+    let hub = MadeUpHub::new(None);
+    let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+    let at = adapter
+        .formats
+        .iter()
+        .position(|f| f.name() == "octet")
+        .expect("the octet format");
+    let mut reads = made_up::octet_reads();
+    reads.retain(|e| e.takes != super::adapter::Takes::Octets);
+    adapter.formats[at] = made_up::octet_format_of(reads);
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let faults = super::surface::surface_faults(&opened);
+    assert!(
+        faults
+            .iter()
+            .any(|f| f.contains("OctetReader::read(octets) is neither asked")),
+        "a read of octets left out passed: {faults:?}"
+    );
 }

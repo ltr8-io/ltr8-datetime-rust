@@ -133,6 +133,10 @@ pub struct Plant {
     pub handed_copy: bool,
     /// Whether every read by a value function is planted stating nothing of what it hands.
     pub handed_unstated: bool,
+    /// A spelling of the text a refusal's message is planted to hold.
+    pub leak_spelt: Option<fn(&[u8]) -> String>,
+    /// Every set of options stated unstated, below zero, as an adapter may state them falsely.
+    pub unstated: bool,
 }
 
 /// A ranged read planted to read past its range.
@@ -140,6 +144,11 @@ pub struct Plant {
 pub enum Reach {
     FromStart,
     ToEnd,
+    /// The read of a range of octets, within the reader's own surroundings, checks that the
+    /// octets before its range are UTF-8, or those after it, and reads the whole buffer where
+    /// they are not.
+    CheckedBefore,
+    CheckedAfter,
 }
 
 impl Plant {
@@ -165,6 +174,8 @@ impl Plant {
             index_from_buffer,
             handed_copy,
             handed_unstated,
+            leak_spelt,
+            unstated,
         } = self;
         drop.is_empty()
             && skip.is_empty()
@@ -172,7 +183,9 @@ impl Plant {
             && answer.is_none()
             && wrote.is_none()
             && reach.is_none()
+            && leak_spelt.is_none()
             && ![
+                *unstated,
                 *leak,
                 *leak_hex,
                 *leak_run,
@@ -213,9 +226,17 @@ pub struct Hub<'a> {
     pub around: Around,
     /// The cases refused for a bound of a text's exact value, by format, options and text.
     pub partners: BTreeMap<(String, String, String), Vec<String>>,
+    /// Whether a case is judged as if the adapter declared nothing, to hold a declaration.
+    pub strict: std::cell::Cell<bool>,
 }
 
 impl Hub<'_> {
+    /// Whether a capability the port declares it lacks relaxes what is held of a case: where it
+    /// is declared, and the case is not judged strictly.
+    pub fn relaxes(&self, capability: &str) -> bool {
+        self.adapter.declares(capability) && !self.strict.get()
+    }
+
     pub fn cases(&self) -> impl Iterator<Item = &Case> {
         self.families.iter().flat_map(|f| f.cases.iter())
     }
@@ -419,6 +440,7 @@ pub fn open_hub_at<'a>(
             after_octets: Vec::new(),
         },
         partners: BTreeMap::new(),
+        strict: std::cell::Cell::new(false),
     };
     let cases_dir = root.join("conformance").join("cases");
     let path = cases_dir.join("README.md");
@@ -643,9 +665,18 @@ fn case_of(hub: &Hub, raw: &Json, family: &str, file: &str) -> Result<Case, Stri
         .get("format")
         .and_then(Json::as_str)
         .ok_or("it has no format")?;
-    let listing = hub
-        .listing(format)
-        .ok_or_else(|| format!("the format {format:?} is none the README lists"))?;
+    let listing = hub.listing(format).ok_or_else(|| {
+        let listed = hub
+            .readme
+            .as_ref()
+            .and_then(|r| r.tabled.get("Format"))
+            .is_some_and(|names| names.contains(format));
+        if listed {
+            format!("the format {format:?} is none the adapter states, and the README lists it")
+        } else {
+            format!("the format {format:?} is none the adapter states, nor the README lists")
+        }
+    })?;
     let facts = hub.facts(format);
     let options = match map.get("options") {
         None => None,
@@ -1037,6 +1068,27 @@ fn suite_faults(hub: &Hub) -> Vec<String> {
     }
     let mut stated: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for case in hub.cases() {
+        // A read's refusal states an index where the listing says its reason names one.
+        let names = hub
+            .listing(&case.format)
+            .zip(case.refused_str("reason"))
+            .and_then(|(l, r)| l.reasons.iter().find(|(n, _)| *n == r).copied());
+        if let (Some((reason, states)), Some(refused)) = (names, &case.refused) {
+            let read = case.value.is_none();
+            if read && refused.contains_key("index") != states && hub.on("the index column") {
+                let said = if states {
+                    "names an index"
+                } else {
+                    "names none"
+                };
+                faults.push(format!(
+                    "{} is refused for {reason}, which the listing says {said}, and it states \
+                     {}",
+                    case.id,
+                    if states { "none" } else { "one" }
+                ));
+            }
+        }
         for key in ["reason", "constraint"] {
             if let Some(name) = case.refused_str(key) {
                 stated.entry(&case.format).or_default().insert(name);

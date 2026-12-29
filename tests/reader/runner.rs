@@ -75,6 +75,11 @@ pub fn asked(args: &[String]) -> Result<Asked, String> {
                 }
             }
             "--nocapture" | "--no-capture" | "--show-output" | "--test" | "--bench" => {}
+            // Taken, and the tests run in their own order: no test holds anything of the order.
+            "--shuffle" => {}
+            "--shuffle-seed" => {
+                value_of(name)?;
+            }
             "-q" | "--quiet" => out.quiet = true,
             "--list" => out.list = true,
             other => {

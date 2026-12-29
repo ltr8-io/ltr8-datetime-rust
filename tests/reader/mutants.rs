@@ -342,6 +342,20 @@ fn whole_plants() -> Vec<(&'static str, MakePlant)> {
             }),
         ),
         (
+            "a read of octets that checks those before its range",
+            Box::new(|| Plant {
+                reach: Some(Reach::CheckedBefore),
+                ..Plant::default()
+            }),
+        ),
+        (
+            "a read of octets that checks those after its range",
+            Box::new(|| Plant {
+                reach: Some(Reach::CheckedAfter),
+                ..Plant::default()
+            }),
+        ),
+        (
             "a format unequal to itself",
             Box::new(|| Plant {
                 unequal: true,
@@ -373,6 +387,13 @@ fn whole_plants() -> Vec<(&'static str, MakePlant)> {
             "a value function handed a copy of the text",
             Box::new(|| Plant {
                 handed_copy: true,
+                ..Plant::default()
+            }),
+        ),
+        (
+            "every set of options stated unstated",
+            Box::new(|| Plant {
+                unstated: true,
                 ..Plant::default()
             }),
         ),

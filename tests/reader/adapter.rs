@@ -847,6 +847,13 @@ pub struct WriteEntry<F, V> {
     /// Whether it writes by the standard's spelling alone, as a value's `Display`: it is asked of
     /// the format of no option alone.
     pub standard_only: bool,
+    /// Whether it is the value's own writer, which no option and no default bounds, as `shown`
+    /// is: it is asked of no case of a `value`, whose write is a format's, and each such case is
+    /// counted under `NOT HELD`. It is asked of the read back of every text written.
+    pub of_value_alone: bool,
+    /// Of a write by parts that declines a value, the port's own test that holds the values
+    /// declined, which the reader finds under `tests/`; a decline with none is a fault.
+    pub declines_held_by: Option<&'static str>,
 }
 
 impl<F: 'static, V: 'static> WriteEntry<F, V> {
@@ -862,6 +869,8 @@ impl<F: 'static, V: 'static> WriteEntry<F, V> {
             check: None,
             made: None,
             standard_only: false,
+            of_value_alone: false,
+            declines_held_by: None,
         }
     }
 
@@ -882,6 +891,8 @@ impl<F: 'static, V: 'static> WriteEntry<F, V> {
             check: None,
             made: None,
             standard_only: true,
+            of_value_alone: true,
+            declines_held_by: None,
         }
     }
 
@@ -901,7 +912,15 @@ impl<F: 'static, V: 'static> WriteEntry<F, V> {
             check: None,
             made: Some(Box::new(move |value| parts(value).is_some())),
             standard_only: false,
+            of_value_alone: false,
+            declines_held_by: None,
         }
+    }
+
+    /// The port's own test that holds the values this write by parts declines.
+    pub fn declines_held_by(mut self, test: &'static str) -> Self {
+        self.declines_held_by = Some(test);
+        self
     }
 
     /// The check of a write of the host's value.
@@ -973,8 +992,56 @@ pub enum Made<F> {
     /// The options refused: the refusal's type and what it says.
     Refused(MadeRefusal),
     /// Options the host's types cannot state, as a negative figure where the option is unsigned:
-    /// no program can give them, and that is the port's refusal. The adapter says why.
-    Unstated(&'static str),
+    /// no program can give them, and that is the port's refusal. The adapter says why, by a cause
+    /// the reader holds against the case's own options.
+    Unstated(Unstated),
+}
+
+/// Why a case's options cannot be stated in the host's types, each held against the options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unstated {
+    /// An option below zero, which the unsigned type named holds not.
+    BelowZero { ty: &'static str },
+    /// An option past the greatest figure of the type named.
+    PastType { ty: &'static str, max: u64 },
+}
+
+impl Unstated {
+    /// The words the run counts it by.
+    pub fn words(&self) -> String {
+        match self {
+            Unstated::BelowZero { ty } => {
+                format!("an option below 0, which no {ty} holds, so that no program can give it")
+            }
+            Unstated::PastType { ty, max } => {
+                format!("an option past {max}, which no {ty} holds, so that no program can give it")
+            }
+        }
+    }
+
+    /// Whether the options hold what it says: a number below zero, or one past the bound.
+    pub fn holds(&self, options: Option<&Options>) -> bool {
+        fn numbers(value: &serde_json::Value, out: &mut Vec<serde_json::Number>) {
+            match value {
+                serde_json::Value::Number(n) => out.push(n.clone()),
+                serde_json::Value::Array(items) => items.iter().for_each(|v| numbers(v, out)),
+                serde_json::Value::Object(map) => map.values().for_each(|v| numbers(v, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for value in options.into_iter().flat_map(|o| o.values()) {
+            numbers(value, &mut found);
+        }
+        found.iter().any(|n| match self {
+            Unstated::BelowZero { .. } => {
+                n.as_i64().is_some_and(|n| n < 0) || n.as_f64().is_some_and(|n| n < 0.0)
+            }
+            Unstated::PastType { max, .. } => {
+                n.as_u64().is_none_or(|n| n > *max) && n.as_i64().is_none_or(|n| n >= 0)
+            }
+        })
+    }
 }
 
 /// The refusal of a format's options, as data.
@@ -1088,6 +1155,10 @@ pub enum Section {
 #[derive(Clone, Debug, Default)]
 pub struct Counts {
     pub run: u64,
+    /// What the adapter leaves out, by cause, summed over the formats: the first block a reviewer
+    /// reads. `LTR8_WRITE_COUNTS` writes no larger figure here unless `LTR8_COUNTS_MAY_GROW` is
+    /// set.
+    pub left_out: &'static [(&'static str, u64)],
     pub skipped: &'static [(&'static str, u64)],
     pub asked: &'static [(&'static str, u64)],
 }

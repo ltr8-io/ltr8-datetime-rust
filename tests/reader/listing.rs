@@ -171,6 +171,24 @@ fn tables_of_names_faults(hub: &Hub) -> Vec<String> {
     for f in &hub.adapter.formats {
         let name = f.name();
         let listing = f.listing();
+        // The README's `index` cell of a reason against the listing's word of whether its cases
+        // state an index, and so against the cases.
+        for (reason, states) in &listing.reasons {
+            let Some(cells) = readme.indexes.get(*reason) else {
+                continue;
+            };
+            if cells.len() == 1 && !cells.contains(states) && hub.on("the index column") {
+                let said = if *states {
+                    "names no index"
+                } else {
+                    "names an index"
+                };
+                faults.push(format!(
+                    "its table of reasons says {reason} {said}, and the adapter's listing of \
+                     {name} says otherwise"
+                ));
+            }
+        }
         let of = |rows: &[super::readme::OfRow]| -> BTreeSet<String> {
             rows.iter()
                 .filter(|r| r.formats.iter().any(|x| x == name))
