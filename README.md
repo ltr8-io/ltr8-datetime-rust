@@ -510,8 +510,10 @@ surface every port shares, and its
 where the ports differ on purpose. Its answers are held to the hub's conformance suite,
 [`conformance/cases/`](https://github.com/ltr8-io/ltr8-datetime/tree/main/conformance/cases), and
 to that suite's contract, its `README.md`. The standards it answers to are
-[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) for the dates and times, and
-[XML Schema 1.1 Part 2](https://www.w3.org/TR/xmlschema11-2/) for the durations and periods.
+[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339) for the dates and times,
+[XML Schema 1.1 Part 2](https://www.w3.org/TR/xmlschema11-2/) for the durations and periods, and
+POSIX's Seconds Since the Epoch (POSIX.1-2024, XBD section 4.19) for a count of seconds, in the
+form [ltr8-io/ltr8-datetime#58](https://github.com/ltr8-io/ltr8-datetime/issues/58) rules.
 
 ## Licence
 

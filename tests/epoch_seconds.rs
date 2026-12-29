@@ -1,10 +1,13 @@
 //! The format of a count of seconds: its reads and writes, each refusal with its reason and
 //! index or its bound, its options' checks at build, and the conversion of a count to a date-time.
 
+mod random;
+
 use ltr8_datetime::{
     Constraint, DateTimeBound, DateTimeFormat, DateTimeParserError, DateTimeReason,
     EpochSecondsFormat, OffsetDateTime, RangeError,
 };
+use random::Random;
 
 /// That an answer is the refusal named, every field compared whole: a program cannot make a
 /// variant of the library's errors, since each is `#[non_exhaustive]`.
@@ -668,4 +671,182 @@ fn a_refusal_of_a_count_says_what_and_holds_nothing_of_it() {
         error.to_string(),
         "the text is 6 code points, longer than max_length, 4"
     );
+}
+
+/// A count near an edge: of the default range, of the widest, of 64 bits, of a run of digits, or
+/// of none.
+fn a_count(random: &mut Random) -> i64 {
+    let edge = random.one_of(&[
+        0,
+        -62_167_219_200,
+        253_402_300_799,
+        999_999_999_999_999,
+        -999_999_999_999_999,
+        i64::MAX,
+        i64::MIN,
+        99_999,
+        -100_000,
+    ]);
+    match random.below(4) {
+        0 => edge,
+        1 => edge.saturating_add(random.below(5) as i64 - 2),
+        2 => random.next() as i64 >> random.below(64),
+        _ => random.below(2_000_000) as i64 - 1_000_000,
+    }
+}
+
+/// A format of each option at random; one that admits nothing is the standard one instead.
+fn a_count_format(random: &mut Random) -> EpochSecondsFormat {
+    let mut builder = EpochSecondsFormat::builder();
+    if random.below(2) == 0 {
+        builder = builder.allow_leading_zeros(true);
+    }
+    if random.below(3) == 0 {
+        builder = builder.min_length(random.one_of(&[1, 2, 5, 12]));
+    }
+    if random.below(3) == 0 {
+        builder = builder.max_length(random.one_of(&[1, 3, 8, 16, 20, 512]));
+    }
+    if random.below(3) == 0 {
+        builder = builder.max_digits(random.one_of(&[1, 4, 10, 15, 512]));
+    }
+    if random.below(3) == 0 {
+        builder = builder.min(a_count(random));
+    }
+    if random.below(4) == 0 {
+        builder = builder.exclusive_min(a_count(random));
+    }
+    if random.below(3) == 0 {
+        builder = builder.max(a_count(random));
+    }
+    if random.below(4) == 0 {
+        builder = builder.exclusive_max(a_count(random));
+    }
+    builder.build().unwrap_or_default()
+}
+
+/// Each check of a count answers as the work it stands for, and a write leaves the sink's own
+/// text, over generated counts, texts and formats of every option: `write` agrees with
+/// `is_writable` and with the read of the count's one text, by the write rule; the reads and
+/// `is_valid` agree; `write_str` agrees with `is_writable_str` and the read. A sink holds text of
+/// its own, a character beyond U+FFFF in a `String` and octets that are no UTF-8 in a `Vec<u8>`,
+/// and a refused write leaves it as it was, its room too.
+#[test]
+fn each_check_of_a_count_answers_as_the_work_it_stands_for() {
+    let mut random = Random(0xC0_0E7C);
+    let (mut written, mut refused, mut read) = (0usize, 0usize, 0usize);
+    for _ in 0..20_000 {
+        let format = a_count_format(&mut random);
+        let seconds = a_count(&mut random);
+        let spelt = seconds.to_string();
+        let mut text = String::with_capacity(64);
+        text.push_str("kept \u{1F600} ");
+        let mut octets = Vec::with_capacity(64);
+        octets.extend_from_slice(b"kept \xFF ");
+        let (room, octet_room) = (text.capacity(), octets.capacity());
+        let answer = format.write(&mut text, seconds);
+        assert_eq!(format.write(&mut octets, seconds), answer);
+        assert_eq!(format.is_writable(seconds), answer.is_ok());
+        assert_eq!(
+            answer,
+            format.read(&spelt).map(|_| ()),
+            "{format:?} {spelt}"
+        );
+        assert!(text.starts_with("kept \u{1F600} ") && octets.starts_with(b"kept \xFF "));
+        let appended = &text["kept \u{1F600} ".len()..];
+        assert_eq!(&octets[b"kept \xFF ".len()..], appended.as_bytes());
+        if answer.is_ok() {
+            assert_eq!(appended, spelt);
+            written += 1;
+        } else {
+            assert_eq!(appended, "");
+            assert_eq!((text.capacity(), octets.capacity()), (room, octet_room));
+            refused += 1;
+        }
+        // Texts near the count's: led by zeros, signed, cut, or with another character in them.
+        for _ in 0..4 {
+            let mut near = spelt.clone().into_bytes();
+            let at = random.below(near.len() + 1);
+            match random.below(6) {
+                0 => {}
+                1 => near.insert(usize::from(near.first() == Some(&b'-')), b'0'),
+                2 => near.truncate(at),
+                3 => near.insert(at, random.one_of(b"0123456789-+. eE")),
+                4 => near = [&near[..at], "\u{1F600}".as_bytes(), &near[at..]].concat(),
+                _ => near = [&near[..at], &b"\xF0\x9F\x98"[..], &near[at..]].concat(),
+            }
+            let answer = format.read(&near);
+            read += 1;
+            assert_eq!(format.try_read(&near), answer.ok());
+            assert_eq!(format.is_valid(&near), answer.is_ok());
+            assert_eq!(
+                format.read_str(&near).map(str::as_bytes),
+                answer.map(|_| &near[..])
+            );
+            assert_eq!(
+                format.try_read_str(&near).map(str::as_bytes),
+                answer.ok().map(|_| &near[..])
+            );
+            assert_eq!(format.read_value(&near, |count| count), answer);
+            assert_eq!(format.try_read_value(&near, |count| count), answer.ok());
+            if let Ok(near) = core::str::from_utf8(&near) {
+                let mut sink = String::from("kept");
+                let wrote = format.write_str(&mut sink, near);
+                assert_eq!(wrote, answer.map(|_| ()));
+                assert_eq!(format.is_writable_str(near), wrote.is_ok());
+                assert_eq!(
+                    sink,
+                    if wrote.is_ok() {
+                        format!("kept{near}")
+                    } else {
+                        "kept".into()
+                    }
+                );
+            }
+        }
+    }
+    println!("{read} texts read, {written} counts written and {refused} refused");
+    assert!(
+        read == 80_000 && written > 2000 && refused > 2000,
+        "{written} {refused}"
+    );
+}
+
+/// A count's refusal is in the hub's units: the count of a length in code points, a character
+/// beyond U+FFFF one and each maximal subpart of octets that are no UTF-8 one, and an index in
+/// octets, from the start of the text or the range given, at the first character that is not ASCII.
+#[test]
+fn a_count_of_seconds_is_refused_in_the_hubs_units() {
+    let five = built(EpochSecondsFormat::builder().max_length(5));
+    refused!(
+        five.read(b"12\xF0\x9F\x98\x80\xF0\x9F\x98\xFF\xED\xA0\x803"),
+        Length {
+            constraint: Constraint::MaxLength,
+            count: 9,
+            bound: 5,
+        }
+    );
+    refused!(
+        five.read_str("-1\u{1F600}\u{10FFFF}12"),
+        Length {
+            constraint: Constraint::MaxLength,
+            count: 6,
+            bound: 5,
+        }
+    );
+    for (text, index) in [
+        (&b"12\xF0\x9F\x98\x80"[..], 2),
+        (b"-\xFF1", 1),
+        (b"\xED\xA0\x80", 0),
+    ] {
+        match EpochSecondsFormat::STANDARD.read(text) {
+            Err(DateTimeParserError::Syntax { index: at, .. }) => assert_eq!(at, index, "{text:?}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let larger = b"\xF0\x9F\x98\x80\xFF12\xFF";
+    match EpochSecondsFormat::STANDARD.read(&larger[5..]) {
+        Err(DateTimeParserError::Syntax { index, .. }) => assert_eq!(index, 2),
+        other => panic!("{other:?}"),
+    }
 }

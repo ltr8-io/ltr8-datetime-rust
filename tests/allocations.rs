@@ -114,6 +114,11 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
     // Every check, of generated values, parts and texts under generated options, allocates
     // nothing, and nor does a write that is refused; what is checked is made before the count.
     let generated = generated();
+    let counts = EpochSecondsFormat::builder()
+        .max_digits(10)
+        .min(-1_000_000_000)
+        .build()
+        .unwrap();
     let ((checked, admitted), allocations) = count(|| {
         let (mut checked, mut admitted) = (0usize, 0usize);
         let mut nowhere = String::new();
@@ -139,6 +144,10 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
                 periods.try_read(text).is_some(),
                 dates.try_read_str(text).is_some(),
                 times.try_read_value(text, |_, _, _, _, _, _| ()).is_some(),
+                counts.is_writable(s.nanoseconds() / 1_000_000_000),
+                counts.is_writable_str(text),
+                counts.is_valid(text),
+                counts.try_read(text).is_some(),
             ];
             checked += answers.len();
             admitted += answers.iter().filter(|answer| **answer).count();
@@ -149,6 +158,9 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
             if !moments.is_writable(dt) {
                 assert!(moments.write(&mut nowhere, dt).is_err());
             }
+            if !counts.is_writable(s.nanoseconds()) {
+                assert!(counts.write(&mut nowhere, s.nanoseconds()).is_err());
+            }
             if !periods.is_writable_str(text) {
                 assert!(periods.write_str(&mut nowhere, text).is_err());
             }
@@ -157,7 +169,7 @@ fn a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone() {
         (checked, admitted)
     });
     assert_eq!(allocations, 0);
-    assert_eq!(checked, 19 * 2000);
+    assert_eq!(checked, 23 * 2000);
     // Some of each answer: the figures are those of the generator's seed.
     println!("{checked} checks, {admitted} admitted");
     assert!(
