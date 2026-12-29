@@ -29,6 +29,10 @@ pub struct Format<F, V> {
     pub standard: Option<(&'static str, F)>,
     /// The format built again from its accessors, where it has them.
     pub rebuilt: Option<fn(&F) -> F>,
+    /// The full name of the type whose members the entries are, where it is not `F`: a type of
+    /// the crate whose own functions read and write, as a value type's `parse`, so that `F` is
+    /// the adapter's own and the surface holds the entries as that type's members.
+    pub receiver: Option<&'static str>,
     /// The host's value of a value as the hub states it, or why the host's types cannot make it.
     pub value: fn(&Json) -> Result<V, &'static str>,
     /// The value as the hub states it, of the host's.
@@ -85,6 +89,7 @@ impl<F, V> Format<F, V> {
             options_refusal: "",
             standard: None,
             rebuilt: None,
+            receiver: None,
             value,
             fields,
             reads: Vec::new(),
@@ -572,6 +577,24 @@ pub fn refusal_differs(
 }
 
 /// The hub's spelling of an identifier of `Debug`: `MaxLength` is `max_length` or `MAX_LENGTH`.
+/// Whether a hub's name and the snake case of an identifier are one, in either case, with an
+/// underscore before a digit left out of both.
+pub fn same_name(hub: &str, snake: &str) -> bool {
+    let bare = |s: &str| {
+        let chars: Vec<char> = s.chars().collect();
+        let mut out = String::new();
+        for (at, c) in chars.iter().enumerate() {
+            let before_digit = chars.get(at + 1).is_some_and(char::is_ascii_digit);
+            if !(*c == '_' && before_digit) {
+                out.push(c.to_ascii_lowercase());
+            }
+        }
+        out
+    };
+    let (h, s) = (bare(hub), bare(snake));
+    h == s && (hub == hub.to_ascii_lowercase() || hub == hub.to_ascii_uppercase())
+}
+
 pub fn snake(identifier: &str) -> String {
     let mut out = String::new();
     let mut last: Option<char> = None;
@@ -678,10 +701,11 @@ pub fn port_faults(hub: &Hub, refusals: &[Refusal], format: &str, port: &Port) -
         for (_, value) in &port.fields {
             idents.extend(identifiers(value));
         }
-        let named = idents.iter().any(|i| {
-            let s = snake(i);
-            port.said.name == s || port.said.name == s.to_ascii_uppercase()
-        });
+        // The hubs spell a run of digits after a letter both ways, `OCTET_ABOVE_255` and
+        // `NOT_IPV6`: the names are compared with an underscore before a digit left out of each.
+        // A variant that stands for its one name is named by the row, which the surface holds.
+        let stands = row.is_some_and(|r| r.stands && r.names == [port.said.name.as_str()]);
+        let named = stands || idents.iter().any(|i| same_name(&port.said.name, &snake(i)));
         if !named {
             out.push(format!(
                 "the adapter reads the name {}, which the error's Debug names not",
@@ -701,7 +725,7 @@ struct Asked<'a> {
     octet_index: bool,
 }
 
-impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
+impl<F: Clone + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
     fn tallied(&self, rest: &str) -> String {
         format!("{}: {rest}", self.name)
     }
@@ -765,10 +789,10 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
         let mut formats = vec![made];
         if let (None, Some((name, standard))) = (&case.options, &self.standard) {
             if self.ask(hub, name).is_some() {
-                if hub.on("a format is a value") && (*standard != made || hub.plant.unequal) {
+                if hub.on("a format is a value") && (*standard != formats[0] || hub.plant.unequal) {
                     out.push(format!("{name} is not == to the format of no option"));
                 }
-                formats.push(*standard);
+                formats.push(standard.clone());
             }
         }
         formats
@@ -2024,7 +2048,7 @@ fn alike(answers: &[(&str, Wrote)]) -> Option<String> {
     None
 }
 
-impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Asks for Format<F, V> {
+impl<F: Clone + PartialEq + Debug + 'static, V: 'static> Asks for Format<F, V> {
     fn name(&self) -> &'static str {
         self.name
     }
@@ -2034,7 +2058,7 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Asks for Format<F, V> {
     }
 
     fn type_name(&self) -> &'static str {
-        std::any::type_name::<F>()
+        self.receiver.unwrap_or(std::any::type_name::<F>())
     }
 
     fn value_type(&self) -> &'static str {

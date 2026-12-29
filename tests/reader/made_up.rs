@@ -59,7 +59,7 @@ The contract every hub's suite shares stands here, which the reader does not rea
 
 | Reason | Format | What is wrong | `index` |
 |---|---|---|---|
-| `INVALID_START` | `utf8-text` | an octet begins no sequence | that octet |
+| `NOT_UTF8_START` | `utf8-text` | an octet begins no sequence | that octet |
 | `TRUNCATED` | `utf8-text` | the octets end inside a sequence | the sequence's first octet |
 | `DIGIT` | `digit-free` | a digit, where the text is to hold none | that character |
 | `NOT_DIGIT` | `octet` | a character that is no digit, or no character | that character, or 0 |
@@ -124,7 +124,7 @@ pub fn families() -> Vec<(&'static str, &'static str, Vec<Json>)> {
             "Octets that are not UTF-8, and a digit where none belongs.",
             vec![
                 json!({"id": "refusals.utf8-text.1", "format": "utf8-text", "octets": "80",
-                    "refused": {"reason": "INVALID_START", "index": 0}}),
+                    "refused": {"reason": "NOT_UTF8_START", "index": 0}}),
                 json!({"id": "refusals.utf8-text.2", "format": "utf8-text", "octets": "61e282",
                     "refused": {"reason": "TRUNCATED", "index": 1}}),
                 json!({"id": "refusals.utf8-text.3", "format": "utf8-text", "input": "ab",
@@ -221,7 +221,7 @@ impl PortError for TextError {
         match *self {
             TextError::Syntax { reason, index } => {
                 let name = match reason {
-                    Reason::InvalidStart => "INVALID_START",
+                    Reason::NotUtf8Start => "NOT_UTF8_START",
                     Reason::Truncated => "TRUNCATED",
                     Reason::Digit => "DIGIT",
                     Reason::NotDigit => "NOT_DIGIT",
@@ -232,6 +232,7 @@ impl PortError for TextError {
             TextError::Digit { index, digit } => Said::new(Kind::Syntax, "DIGIT")
                 .index(index)
                 .figure("digit", json!(digit)),
+            TextError::Over255 { index } => Said::new(Kind::Syntax, "ABOVE_255").index(index),
         }
     }
 }
@@ -292,19 +293,30 @@ fn text_fields(v: &String) -> Json {
     json!(v)
 }
 
-fn refusals() -> Vec<Refusal> {
+/// The refusals of the made-up formats: `Over255` stands for `ABOVE_255`, which its `Debug`
+/// spells not.
+pub fn refusals() -> Vec<Refusal> {
     vec![
         Refusal {
             kind: Kind::Syntax,
             type_name: "TextError",
             variant: "Syntax",
             names: &[],
+            stands: false,
         },
         Refusal {
             kind: Kind::Syntax,
             type_name: "TextError",
             variant: "Digit",
             names: &["DIGIT"],
+            stands: false,
+        },
+        Refusal {
+            kind: Kind::Syntax,
+            type_name: "TextError",
+            variant: "Over255",
+            names: &["ABOVE_255"],
+            stands: true,
         },
     ]
 }
@@ -314,7 +326,8 @@ fn octet_of(value: &Json) -> Result<Octet, &'static str> {
     octet(&text).map_err(|_| "no octet")
 }
 
-fn octet_fields(v: &Octet) -> Json {
+/// The fields of an octet read: its value.
+pub fn octet_fields(v: &Octet) -> Json {
     json!(v.value())
 }
 
@@ -344,7 +357,7 @@ fn letters_more_than_format() -> Box<dyn Asks> {
 }
 
 fn utf8_text_format() -> Box<dyn Asks> {
-    let mut l = listing(&[], &["INVALID_START", "TRUNCATED"]);
+    let mut l = listing(&[], &["NOT_UTF8_START", "TRUNCATED"]);
     l.value = Some(text_shape);
     let mut f = Format::new("utf8-text", l, made, text_of, text_fields);
     f.reads
@@ -388,17 +401,25 @@ pub fn octet_reads() -> Vec<ReadEntry<OctetReader, Octet>> {
 
 /// The octet format, its reads those given.
 pub fn octet_format_of(reads: Vec<ReadEntry<OctetReader, Octet>>) -> Box<dyn Asks> {
+    octet_format_with(reads, refusals())
+}
+
+/// The octet format, its reads and its refusals those given.
+pub fn octet_format_with(
+    reads: Vec<ReadEntry<OctetReader, Octet>>,
+    rows: Vec<Refusal>,
+) -> Box<dyn Asks> {
     let mut l = listing(&[], &["NOT_DIGIT", "ABOVE_255"]);
     l.value = Some(integer_shape);
     let mut f = Format::new(
         "octet",
         l,
-        |_| Made::Format(OctetReader),
+        |_| Made::Format(OctetReader::default()),
         octet_of,
         octet_fields,
     );
     f.reads = reads;
-    f.refusals = refusals();
+    f.refusals = rows;
     f.reaches = vec!["Reason"];
     Box::new(f)
 }
@@ -458,7 +479,7 @@ pub const COUNTS: Counts = Counts {
         ("letters: make", 2),
         (
             "octet: a run of the input in its words, the crate's own",
-            18,
+            12,
         ),
         ("octet: held by an altered read", 12),
         ("octet: make", 3),
@@ -525,6 +546,7 @@ pub fn adapter(hub: &MadeUpHub, unit: Unit) -> Adapter {
             "the function OctetReader::read calls, asked through it",
         )],
         debug_by_hand: vec![],
+        debug_in_macro: vec![],
         port_tests: vec![],
         value_members: vec![(
             "Octet",
@@ -533,6 +555,10 @@ pub fn adapter(hub: &MadeUpHub, unit: Unit) -> Adapter {
                 (
                     "is_zero",
                     Member::Unasked("a question of the value that no case states"),
+                ),
+                (
+                    "parse",
+                    Member::Unasked("the read `octet` makes, which the octet format asks"),
                 ),
             ],
         )],

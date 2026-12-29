@@ -12,7 +12,9 @@ use std::fmt;
 #[non_exhaustive]
 pub enum Reason {
     /// An octet that begins no sequence of UTF-8.
-    InvalidStart,
+    /// The hub spells it `NOT_UTF8_START`, its digit run joined to the letters before it, as
+    /// `ABOVE_255` is not.
+    NotUtf8Start,
     /// Octets that end inside a sequence.
     Truncated,
     /// A digit, where the text is to hold none.
@@ -33,6 +35,9 @@ pub enum TextError {
     /// A digit, where the text is to hold none, at `index`, a UTF-16 unit's: `digit` is its
     /// value, from 0 to 9, a figure of the value read.
     Digit { index: usize, digit: u8 },
+    /// Digits of a number above 255, at `index`: a variant of its own, whose name the hub
+    /// spells `ABOVE_255`.
+    Over255 { index: usize },
 }
 
 impl fmt::Display for TextError {
@@ -44,6 +49,7 @@ impl fmt::Display for TextError {
             TextError::Digit { index, digit } => {
                 write!(f, "the text holds the digit {digit} at {index}")
             }
+            TextError::Over255 { index } => write!(f, "the number is too large at {index}"),
         }
     }
 }
@@ -66,7 +72,7 @@ pub fn utf8_text(octets: &[u8]) -> Result<&str, TextError> {
         let index = e.valid_up_to();
         let reason = match e.error_len() {
             None => Reason::Truncated,
-            Some(_) => Reason::InvalidStart,
+            Some(_) => Reason::NotUtf8Start,
         };
         TextError::Syntax { reason, index }
     })
@@ -113,6 +119,11 @@ impl Octet {
     pub fn is_zero(self) -> bool {
         self.0 == 0
     }
+
+    /// The octet the digits give, as `octet` reads it: a read of the value type's own.
+    pub fn parse(text: &str) -> Result<Octet, TextError> {
+        octet(text)
+    }
 }
 
 /// The octet a text's decimal digits give; refused at the first character that is no digit, or
@@ -136,15 +147,16 @@ pub fn octet(text: &str) -> Result<Octet, TextError> {
     }
     u8::try_from(value)
         .map(Octet)
-        .map_err(|_| TextError::Syntax {
-            reason: Reason::Above255,
-            index: 0,
-        })
+        .map_err(|_| TextError::Over255 { index: 0 })
 }
 
 /// A reader of an octet's decimal digits, of a text or of its UTF-8: one method that takes both.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OctetReader;
+/// It is `Clone` and not `Copy`, as a format that holds a list is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OctetReader {
+    /// What it holds, which no read reads.
+    pub held: Vec<u8>,
+}
 
 impl OctetReader {
     /// The octet the digits give, as `octet` reads it; octets that are no UTF-8 are refused at

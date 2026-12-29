@@ -521,7 +521,9 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
     let adapter = make();
     let root = hub_root(&adapter);
     let mut out: BTreeMap<&'static str, Option<String>> = BTreeMap::new();
-    let open_faults = |adapter: &Adapter, text: Option<&str>, off: Option<&'static str>| {
+    // A plant proves a hold where it adds a fault with every hold on, and with the hold off
+    // leaves the faults of the unplanted run with it off: what else stands is no part of it.
+    let open_faults = |adapter: &Adapter, text: Option<&str>, off: &[&'static str]| {
         let copy = copy_suite(&root, "mutant");
         if let Some(text) = text {
             fs::write(copy.path.join("conformance/cases/README.md"), text).expect("written");
@@ -529,7 +531,17 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
         let mut plant = Plant::default();
         plant.off.extend(off);
         let hub = open_hub_at(adapter, &copy.path, plant, Some(&root));
-        hub.faults.clone()
+        let mut faults = hub.faults.clone();
+        faults.sort();
+        faults
+    };
+    let base: BTreeMap<Vec<&'static str>, Vec<String>> = BTreeMap::new();
+    let base = std::cell::RefCell::new(base);
+    let base_of = |off: &[&'static str]| {
+        base.borrow_mut()
+            .entry(off.to_vec())
+            .or_insert_with(|| open_faults(&adapter, None, off))
+            .clone()
     };
     let readme = fs::read_to_string(root.join("conformance/cases/README.md")).expect("README");
     let (mut plants, more) = readme_plants(&readme);
@@ -538,17 +550,35 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
     // hold on is opened once, for both.
     plants.sort_by_key(|(what, _)| !what.starts_with("a row of a table"));
     let mut faults_on: Vec<Option<bool>> = vec![None; plants.len()];
-    for hold in ["tables of names", "rows give formats their names"] {
+    const NAMES: [&str; 3] = [
+        "tables of names",
+        "rows give formats their names",
+        "the names of each kind",
+    ];
+    for hold in NAMES {
         let mut killed = None;
+        let mut shadowed = None;
         for (at, (what, text)) in plants.iter().enumerate() {
             let on = *faults_on[at]
-                .get_or_insert_with(|| !open_faults(&adapter, Some(text), None).is_empty());
-            if on && open_faults(&adapter, Some(text), Some(hold)).is_empty() {
+                .get_or_insert_with(|| open_faults(&adapter, Some(text), &[]) != base_of(&[]));
+            if !on {
+                continue;
+            }
+            if open_faults(&adapter, Some(text), &[hold]) == base_of(&[hold]) {
                 killed = Some(what.clone());
                 break;
             }
+            // A hold others fully shadow: its plant goes only with them off too, and they are
+            // named.
+            if shadowed.is_none() && open_faults(&adapter, Some(text), &NAMES) == base_of(&NAMES) {
+                let others: Vec<&str> = NAMES.iter().copied().filter(|o| *o != hold).collect();
+                shadowed = Some(format!(
+                    "{what}, shadowed: it goes only with {} off as well",
+                    others.join(" and ")
+                ));
+            }
         }
-        out.insert(hold, killed);
+        out.insert(hold, killed.or(shadowed));
     }
     let stated = adapter
         .sections
@@ -558,8 +588,8 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
     if let Some(at) = stated {
         let mut fewer = make();
         let (heading, _) = fewer.sections.remove(at);
-        if !open_faults(&fewer, None, None).is_empty()
-            && open_faults(&fewer, None, Some("sections stated")).is_empty()
+        if open_faults(&fewer, None, &[]) != base_of(&[])
+            && open_faults(&fewer, None, &["sections stated"]) == base_of(&["sections stated"])
         {
             killed = Some(format!("the section {heading} left unstated"));
         }
@@ -569,15 +599,44 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
         let mut plant = Plant::default();
         plant.off.extend(off);
         let hub = open_hub_at(adapter, &root, plant, None);
-        super::surface::surface_faults(&hub)
+        let mut faults = super::surface::surface_faults(&hub);
+        faults.sort();
+        faults
+    };
+    // Of the surface, a plant proves a hold where it adds a fault, and with the hold off leaves
+    // those of the unplanted surface with it off.
+    let proves = |planted: &Adapter, hold: &'static str| {
+        surface(planted, None) != surface(&adapter, None)
+            && surface(planted, Some(hold)) == surface(&adapter, Some(hold))
     };
     let mut aside = make();
     aside.set_aside.push(("PlantedExport", "a plant"));
-    let killed =
-        !surface(&aside, None).is_empty() && surface(&aside, Some("the surface")).is_empty();
+    let killed = proves(&aside, "the surface");
     out.insert(
         "the surface",
         killed.then(|| "an export set aside the crate lacks".to_string()),
+    );
+    let built = |off: Option<&'static str>| {
+        let mut plant = Plant {
+            adapter_text: Some("f.reads.push(ReadEntry::check_str(\"is_valid\", |_, t| c(t)));"),
+            ..Plant::default()
+        };
+        plant.off.extend(off);
+        super::surface::surface_faults(&open_hub_at(&adapter, &root, plant, None))
+    };
+    let unbuilt = |off: Option<&'static str>| {
+        let mut plant = Plant {
+            adapter_text: Some(""),
+            ..Plant::default()
+        };
+        plant.off.extend(off);
+        super::surface::surface_faults(&open_hub_at(&adapter, &root, plant, None)).len()
+    };
+    let killed = built(None).len() > unbuilt(None)
+        && built(Some("an entry is asks!'s")).len() == unbuilt(Some("an entry is asks!'s"));
+    out.insert(
+        "an entry is asks!'s",
+        killed.then(|| "an entry built by hand".to_string()),
     );
     let mut unnamed = make();
     let mut killed = None;
@@ -585,9 +644,7 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
         let ty = *ty;
         let fewer: Vec<_> = members.iter().skip(1).copied().collect();
         *members = Box::leak(fewer.into_boxed_slice());
-        if !surface(&unnamed, None).is_empty()
-            && surface(&unnamed, Some("the members of a value")).is_empty()
-        {
+        if proves(&unnamed, "the members of a value") {
             killed = Some(format!("a member of {ty} left unstated"));
         }
     }
@@ -622,8 +679,9 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
         ..make()
     };
     let killed = changed > 0
-        && !surface(&by_hand, None).is_empty()
-        && surface(&by_hand, Some("the Debug is derived")).is_empty();
+        && surface(&by_hand, None) != surface(&adapter, None)
+        && surface(&by_hand, Some("the Debug is derived"))
+            == surface(&adapter, Some("the Debug is derived"));
     out.insert(
         "the Debug is derived",
         killed.then(|| "every Debug of the source written by hand".to_string()),

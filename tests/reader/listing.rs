@@ -357,6 +357,9 @@ fn tabled_faults(hub: &Hub) -> Vec<String> {
     let Some(readme) = &hub.readme else {
         return faults;
     };
+    if !hub.on("the names of each kind") {
+        return faults;
+    }
     let untabled: BTreeMap<&str, &str> = hub.adapter.untabled.iter().copied().collect();
     let limits: BTreeSet<String> = readme.limits.iter().map(|r| r.refusal.clone()).collect();
     for kind in TABLED_KINDS {

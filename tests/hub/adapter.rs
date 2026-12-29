@@ -149,6 +149,7 @@ pub fn adapter() -> Adapter {
         uncased: vec![],
         set_aside: vec![],
         debug_by_hand: vec![],
+        debug_in_macro: vec![],
         port_tests: vec![],
         value_members: vec![
             (
@@ -404,6 +405,7 @@ fn refusals(type_name: &'static str) -> Vec<Refusal> {
         type_name,
         variant,
         names: &[],
+        stands: false,
     };
     vec![
         row(Kind::Syntax, "Syntax"),

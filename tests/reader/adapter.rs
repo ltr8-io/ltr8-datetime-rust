@@ -1002,8 +1002,19 @@ pub enum Made<F> {
 pub enum Unstated {
     /// An option below zero, which the unsigned type named holds not.
     BelowZero { ty: &'static str },
-    /// An option past the greatest figure of the type named.
-    PastType { ty: &'static str, max: u64 },
+    /// The option named is a number outside the range of the integer type named.
+    Outside {
+        option: &'static str,
+        ty: &'static str,
+        min: i64,
+        max: u64,
+    },
+    /// The option named holds what the type its format takes cannot, and why: the reader holds
+    /// that the case sets it, and lists the why under `NOT HELD`.
+    OfType {
+        option: &'static str,
+        why: &'static str,
+    },
 }
 
 impl Unstated {
@@ -1013,13 +1024,14 @@ impl Unstated {
             Unstated::BelowZero { ty } => {
                 format!("an option below 0, which no {ty} holds, so that no program can give it")
             }
-            Unstated::PastType { ty, max } => {
-                format!("an option past {max}, which no {ty} holds, so that no program can give it")
+            Unstated::Outside { option, ty, .. } => {
+                format!("{option} outside the {ty} it is, so that no program can give it")
             }
+            Unstated::OfType { option, why } => format!("{option}: {why}"),
         }
     }
 
-    /// Whether the options hold what it says: a number below zero, or one past the bound.
+    /// Whether the options hold what it says.
     pub fn holds(&self, options: Option<&Options>) -> bool {
         fn numbers(value: &serde_json::Value, out: &mut Vec<serde_json::Number>) {
             match value {
@@ -1029,18 +1041,29 @@ impl Unstated {
                 _ => {}
             }
         }
-        let mut found = Vec::new();
-        for value in options.into_iter().flat_map(|o| o.values()) {
-            numbers(value, &mut found);
+        let numbers_of = |value: Option<&serde_json::Value>| {
+            let mut found = Vec::new();
+            value.into_iter().for_each(|v| numbers(v, &mut found));
+            found
+        };
+        match self {
+            Unstated::BelowZero { .. } => options
+                .into_iter()
+                .flat_map(|o| o.values())
+                .flat_map(|v| numbers_of(Some(v)))
+                .any(|n| n.as_i64().is_some_and(|n| n < 0) || n.as_f64().is_some_and(|n| n < 0.0)),
+            Unstated::Outside {
+                option, min, max, ..
+            } => numbers_of(options.and_then(|o| o.get(*option)))
+                .iter()
+                .any(|n| {
+                    let below = n.as_i64().is_some_and(|n| n < *min);
+                    let above = n.as_u64().is_some_and(|n| n > *max);
+                    let whole = n.as_i64().is_some() || n.as_u64().is_some();
+                    below || above || !whole
+                }),
+            Unstated::OfType { option, .. } => options.is_some_and(|o| o.contains_key(*option)),
         }
-        found.iter().any(|n| match self {
-            Unstated::BelowZero { .. } => {
-                n.as_i64().is_some_and(|n| n < 0) || n.as_f64().is_some_and(|n| n < 0.0)
-            }
-            Unstated::PastType { max, .. } => {
-                n.as_u64().is_none_or(|n| n > *max) && n.as_i64().is_none_or(|n| n >= 0)
-            }
-        })
     }
 }
 
@@ -1070,6 +1093,10 @@ pub struct Refusal {
     pub type_name: &'static str,
     pub variant: &'static str,
     pub names: &'static [&'static str],
+    /// Whether the variant stands for its one name, which its `Debug` spells not, as a variant of
+    /// the port's own for a constraint in force by a rule: the reader holds the map one to one,
+    /// and finds the variant in the source.
+    pub stands: bool,
 }
 
 /// What the hub's README lists of one format, as the adapter states it; the reader holds it to the
@@ -1207,6 +1234,9 @@ pub struct Adapter {
     /// Each type of the crate whose `Debug` is written by hand, with why its text holds every
     /// field; the run lists it under `NOT HELD`.
     pub debug_by_hand: Vec<(&'static str, &'static str)>,
+    /// Each type of the crate a `macro_rules!` of its own declares, with the macro's name: the
+    /// reader finds the derive of `Debug` in the macro's rules and the type in an invocation.
+    pub debug_in_macro: Vec<(&'static str, &'static str)>,
     /// The port's own tests that hold what a note of the run leaves, by the note's words.
     pub port_tests: Vec<(&'static str, &'static str)>,
     /// Of each type of the crate a read answers, each of its public functions and constants:
@@ -1287,72 +1317,108 @@ pub fn text_shape(value: &Json) -> bool {
 /// Calls of the library erased, named for the function they call.
 ///
 /// `asks!(read_str, fields => |f, t| f.read(t))` gives a `ReadEntry` named `read`; the name the
-/// reader records is the identifier of the method or function the call makes, and no other. What
-/// follows the call, as `.map(str::as_bytes)`, is kept.
+/// reader records is the identifier of the method or function the call makes, and no other. In
+/// every kind a call may be `r.m(..)`, `Ty::m(..)` or a bare function `m(..)`. What follows the
+/// call, as `.map(str::as_bytes)`, is kept. `answers |f, v| ..` is a write of a call that answers
+/// its text, as `Result<String, E>`, which the reader puts into each sink itself.
 #[macro_export]
 macro_rules! asks {
-    (write |$f:ident, $v:ident, $s:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::WriteEntry::value(stringify!($m), |$f, $v, into| match into {
-            $crate::reader::adapter::Target::Text($s) => $r.$m($($a)*) $($rest)*,
-            $crate::reader::adapter::Target::Octets($s) => $r.$m($($a)*) $($rest)*,
-        })
-    };
-    (parts $parts:expr => |$f:ident, $v:ident, $s:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $crate::reader::adapter::WriteEntry::parts(stringify!($m), $parts, |$f, $v, into| {
+    (@name $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => { stringify!($m) };
+    (@name $p:ident :: $m:ident ( $($a:tt)* ) $($rest:tt)*) => { stringify!($m) };
+    (@name $m:ident ( $($a:tt)* ) $($rest:tt)*) => { stringify!($m) };
+    (write |$f:ident, $v:ident, $s:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::value($crate::asks!(@name $($call)+), |$f, $v, into| {
+            let _ = $f;
             match into {
-                $crate::reader::adapter::Target::Text($s) => $r.$m($($a)*) $($rest)*,
-                $crate::reader::adapter::Target::Octets($s) => $r.$m($($a)*) $($rest)*,
+                $crate::reader::adapter::Target::Text($s) => $($call)+,
+                $crate::reader::adapter::Target::Octets($s) => $($call)+,
             }
         })
     };
-    (text |$f:ident, $v:ident, $s:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::WriteText::new(stringify!($m), |$f, $v, into| match into {
-            $crate::reader::adapter::Target::Text($s) => $r.$m($($a)*) $($rest)*,
-            $crate::reader::adapter::Target::Octets($s) => $r.$m($($a)*) $($rest)*,
+    (answers |$f:ident, $v:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::value($crate::asks!(@name $($call)+), |$f, $v, into| {
+            let _ = $f;
+            match $($call)+ {
+                Ok(text) => {
+                    match into {
+                        $crate::reader::adapter::Target::Text(s) => s.push_str(&text),
+                        $crate::reader::adapter::Target::Octets(s) => {
+                            s.extend_from_slice(text.as_bytes())
+                        }
+                    }
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
         })
     };
-    (check $w:expr, value => |$f:ident, $v:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $w.checked_value(stringify!($m), |$f, $v| $r.$m($($a)*) $($rest)*)
-    };
-    (check $w:expr, parts $parts:expr => |$f:ident, $v:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $w.checked_parts(stringify!($m), $parts, |$f, $v| $r.$m($($a)*) $($rest)*)
-    };
-    (check $w:expr, text => |$f:ident, $v:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $w.checked(stringify!($m), |$f, $v| $r.$m($($a)*) $($rest)*)
-    };
-    (shown => |$v:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::WriteEntry::shown(stringify!($m), |$v| $r.$m($($a)*) $($rest)*)
-    };
-    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $fields, |$f, $t| $r.$m($($a)*) $($rest)*)
-    };
-    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $p:ident :: $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
-        $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $fields, |$f, $t| {
+    (parts $parts:expr => |$f:ident, $v:ident, $s:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::parts(
+            $crate::asks!(@name $($call)+),
+            $parts,
+            |$f, $v, into| {
                 let _ = $f;
-                $p::$m($($a)*) $($rest)*
-            })
+                match into {
+                    $crate::reader::adapter::Target::Text($s) => $($call)+,
+                    $crate::reader::adapter::Target::Octets($s) => $($call)+,
+                }
+            },
+        )
     };
-    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
+    (text |$f:ident, $v:ident, $s:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteText::new($crate::asks!(@name $($call)+), |$f, $v, into| {
+            let _ = $f;
+            match into {
+                $crate::reader::adapter::Target::Text($s) => $($call)+,
+                $crate::reader::adapter::Target::Octets($s) => $($call)+,
+            }
+        })
+    };
+    (check $w:expr, value => |$f:ident, $v:ident| $($call:tt)+) => {
+        $w.checked_value($crate::asks!(@name $($call)+), |$f, $v| {
+            let _ = $f;
+            $($call)+
+        })
+    };
+    (check $w:expr, parts $parts:expr => |$f:ident, $v:ident| $($call:tt)+) => {
+        $w.checked_parts($crate::asks!(@name $($call)+), $parts, |$f, $v| {
+            let _ = $f;
+            $($call)+
+        })
+    };
+    (check $w:expr, text => |$f:ident, $v:ident| $($call:tt)+) => {
+        $w.checked($crate::asks!(@name $($call)+), |$f, $v| {
+            let _ = $f;
+            $($call)+
+        })
+    };
+    (shown => |$v:ident| $($call:tt)+) => {
+        $crate::reader::adapter::WriteEntry::shown($crate::asks!(@name $($call)+), |$v| $($call)+)
+    };
+    ($ctor:ident, $fields:expr => |$f:ident, $t:ident| $($call:tt)+) => {
         $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $fields, |$f, $t| {
+            $crate::asks!(@name $($call)+),
+            $fields,
+            |$f, $t| {
                 let _ = $f;
-                $m($($a)*) $($rest)*
-            })
+                $($call)+
+            },
+        )
     };
-    ($ctor:ident => |$f:ident, $t:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
-        $crate::reader::adapter::ReadEntry::$ctor(stringify!($m), |$f, $t| $r.$m($($a)*) $($rest)*)
+    ($ctor:ident => |$f:ident, $t:ident| $($call:tt)+) => {
+        $crate::reader::adapter::ReadEntry::$ctor($crate::asks!(@name $($call)+), |$f, $t| {
+            let _ = $f;
+            $($call)+
+        })
     };
-    ($ctor:ident ($handed:expr) => |$f:ident, $t:ident, $k:ident|
-        $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
+    ($ctor:ident ($handed:expr) => |$f:ident, $t:ident, $k:ident| $($call:tt)+) => {
         $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), $handed, |$f, $t, $k| $r.$m($($a)*) $($rest)*)
+            $crate::asks!(@name $($call)+),
+            $handed,
+            |$f, $t, $k| {
+                let _ = $f;
+                $($call)+
+            },
+        )
     };
 }

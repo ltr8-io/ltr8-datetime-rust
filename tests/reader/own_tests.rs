@@ -13,7 +13,7 @@ use super::runner::{Run, Test, asked};
 use super::suite::{Plant, open_hub_at, pin_in};
 
 /// Every test of the reader's own, by its name.
-pub const TESTS: [Test; 14] = [
+pub const TESTS: [Test; 18] = [
     own(
         "the_runner_refuses_what_would_run_fewer_tests",
         the_runner_refuses_what_would_run_fewer_tests,
@@ -50,6 +50,22 @@ pub const TESTS: [Test; 14] = [
     own(
         "a_declaration_and_an_index_cell_are_held_both_ways",
         a_declaration_and_an_index_cell_are_held_both_ways,
+    ),
+    own(
+        "a_type_a_macro_declares_is_held_in_its_rules",
+        a_type_a_macro_declares_is_held_in_its_rules,
+    ),
+    own(
+        "every_kind_of_asks_takes_each_form_of_call",
+        every_kind_of_asks_takes_each_form_of_call,
+    ),
+    own(
+        "a_variant_that_stands_for_a_name_is_held_one_to_one",
+        a_variant_that_stands_for_a_name_is_held_one_to_one,
+    ),
+    own(
+        "a_format_of_a_value_type_s_own_read_names_its_receiver",
+        a_format_of_a_value_type_s_own_read_names_its_receiver,
     ),
     own(
         "an_entry_is_held_by_the_form_of_its_text",
@@ -232,7 +248,7 @@ pub fn the_readme_s_figures_and_tables_are_read() {
     );
     assert_eq!(bound_of("nine digits"), Some((9, 9)));
     let one_row = made_up::README.replace(
-        "| `INVALID_START` | `utf8-text` | an octet begins no sequence | that octet |\n\
+        "| `NOT_UTF8_START` | `utf8-text` | an octet begins no sequence | that octet |\n\
          | `TRUNCATED` | `utf8-text` | the octets end inside a sequence | the sequence's first \
          octet |\n",
         "",
@@ -262,8 +278,8 @@ pub fn the_readme_s_figures_and_tables_are_read() {
         [
             "ABOVE_255",
             "DIGIT",
-            "INVALID_START",
             "NOT_DIGIT",
+            "NOT_UTF8_START",
             "TRUNCATED"
         ]
     );
@@ -364,7 +380,7 @@ fn made_up_run(plant: Plant) -> Vec<String> {
 }
 
 /// The made-up hub's cases share runs with the crate's fixed words, a reason's digits (`255` of
-/// `Above255` in `2550`), a reason's letters (`Digit` in `Digit 7`) and a `Debug`'s field names
+/// `Over255` in `2550`), a reason's letters (`Digit` in `Digit 7`) and a `Debug`'s field names
 /// and punctuation (`, digit: 5 }`), of reads and of a write, and pass whole: no false leak. A
 /// run of three code points of the text planted in a refusal's words, which moves with the
 /// text, fails a read and a write; and a write's refusal planted with the text whole fails.
@@ -719,5 +735,175 @@ pub fn an_entry_is_held_by_the_form_of_its_text() {
             .iter()
             .any(|f| f.contains("OctetReader::read(octets) is neither asked")),
         "a read of octets left out passed: {faults:?}"
+    );
+}
+
+/// A type a macro declares is derived where the adapter names the macro, its rules derive
+/// `Debug` for the type they declare, and an invocation names the type; a macro that derives
+/// none, or names it in no invocation, is a fault.
+pub fn a_type_a_macro_declares_is_held_in_its_rules() {
+    let dir = std::env::temp_dir().join(format!("ltr8-reader-macro-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("a directory");
+    let source = "macro_rules! refusal {\n    ($name:ident) => {\n        \
+                  #[derive(Debug, Clone)]\n        pub enum $name { One }\n    };\n}\n\
+                  macro_rules! plain {\n    ($name:ident) => {\n        \
+                  pub enum $name { One }\n    };\n}\n\
+                  refusal! { MadeError }\nplain! { PlainError }\n";
+    fs::write(dir.join("lib.rs"), source).expect("a source");
+    let root = dir.to_string_lossy().to_string();
+    let surface = super::surface::surface(&[root.as_str()]);
+    let faults = |stated: &[(&str, &str)]| super::surface::macro_debug_faults(&surface, stated);
+    assert!(faults(&[("MadeError", "refusal")]).is_empty());
+    assert!(!faults(&[("PlainError", "plain")]).is_empty());
+    assert!(!faults(&[("OtherError", "refusal")]).is_empty());
+    assert!(!surface.derived.contains("MadeError"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Each kind of `asks!` takes a call of a method, of a type's function and of a bare function,
+/// and a write that answers its text is put into each sink; an entry built by hand is a fault.
+pub fn every_kind_of_asks_takes_each_form_of_call() {
+    use super::adapter::{Given, ReadEntry, Target, WriteEntry};
+    use super::made_up_lib::{Octet, OctetReader, TextError, octet};
+    fn shown(v: &Octet) -> Result<String, TextError> {
+        Ok(v.value().to_string())
+    }
+    let reads: [ReadEntry<OctetReader, Octet>; 3] = [
+        crate::asks!(read_str, made_up::octet_fields => |f, t| f.read(t)),
+        crate::asks!(read_str, made_up::octet_fields => |f, t| OctetReader::read(f, t)),
+        crate::asks!(read_str, made_up::octet_fields => |f, t| octet(t)),
+    ];
+    let names: Vec<&str> = reads.iter().map(|e| e.name).collect();
+    assert_eq!(names, ["read", "read", "octet"]);
+    for entry in &reads {
+        let (answer, value) = (entry.call)(&OctetReader::default(), Given::Str("7"));
+        assert!(value.is_some_and(|v| v.value() == 7), "{answer:?}");
+    }
+    let checks: [ReadEntry<OctetReader, Octet>; 2] = [
+        crate::asks!(check_str => |f, t| OctetReader::read(f, t).is_ok()),
+        crate::asks!(check_str => |f, t| octet(t).is_ok()),
+    ];
+    assert_eq!(checks.map(|e| e.name), ["read", "octet"]);
+    let by_hand = "f.reads.push(ReadEntry::check_str(\"is_valid\", |_, t| check(t)));\n\
+                   let e: ReadEntry<F, V> = asks!(check_str => |f, t| f.is_valid(t));\n";
+    let faults = super::surface::hand_built(&[("adapter.rs".into(), by_hand.to_string())]);
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].starts_with("adapter.rs:1: "), "{faults:?}");
+    let write: WriteEntry<OctetReader, Octet> = crate::asks!(answers | f, v | shown(v));
+    assert_eq!(write.name, "shown");
+    let seven = octet("7").expect("an octet");
+    let (mut text, mut octets) = (String::new(), Vec::new());
+    for into in [Target::Text(&mut text), Target::Octets(&mut octets)] {
+        let wrote = (write.call)(&OctetReader::default(), &seven, into);
+        assert!(matches!(wrote, Some(Ok(()))));
+    }
+    assert_eq!((text.as_str(), octets.as_slice()), ("7", b"7".as_slice()));
+}
+
+/// A variant of the port's own that stands for a name its `Debug` spells not passes where its
+/// row says so; the row unsaid, a row of two names, two rows of one name, and a variant the
+/// source has not are each a fault.
+pub fn a_variant_that_stands_for_a_name_is_held_one_to_one() {
+    let hub = MadeUpHub::new(None);
+    let faults_of = |change: fn(&mut Vec<super::adapter::Refusal>)| {
+        let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+        let at = adapter
+            .formats
+            .iter()
+            .position(|f| f.name() == "octet")
+            .expect("the octet format");
+        let mut rows = made_up::refusals();
+        change(&mut rows);
+        adapter.formats[at] = made_up::octet_format_with(made_up::octet_reads(), rows);
+        let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+        let line = run::run(&opened, true);
+        let mut all = super::surface::surface_faults(&opened);
+        all.extend(line.failed.values().flatten().cloned());
+        all
+    };
+    fn stands(rows: &mut [super::adapter::Refusal]) -> &mut super::adapter::Refusal {
+        rows.iter_mut().find(|r| r.stands).expect("a standing row")
+    }
+    assert!(faults_of(|_| {}).is_empty(), "{:?}", faults_of(|_| {}));
+    let words = [
+        (
+            (|rows| stands(rows).stands = false) as fn(&mut Vec<_>),
+            "which the error's Debug names not",
+        ),
+        (
+            |rows| stands(rows).names = &["ABOVE_255", "NOT_DIGIT"],
+            "stands for one name alone",
+        ),
+        (
+            |rows| {
+                let mut again = stands(rows).clone();
+                again.variant = "Syntax";
+                rows.push(again);
+            },
+            "both stand for ABOVE_255",
+        ),
+        (
+            |rows| stands(rows).variant = "Nowhere",
+            "the source has no Nowhere",
+        ),
+    ];
+    for (change, words) in words {
+        let faults = faults_of(change);
+        assert!(
+            faults.iter().any(|f| f.contains(words)),
+            "{words}: {faults:?}"
+        );
+    }
+}
+
+/// A format whose reads are a value type's own functions, `Octet::parse`, is stated with `F` the
+/// adapter's own and its receiver the value type: the surface holds the entries as the type's
+/// members. Its receiver unsaid, the same entries are a fault.
+pub fn a_format_of_a_value_type_s_own_read_names_its_receiver() {
+    use super::adapter::{Made, ReadEntry, integer_shape};
+    use super::judge::Format;
+    use super::made_up_lib::Octet;
+    let hub = MadeUpHub::new(None);
+    let faults_of = |receiver: Option<&'static str>| {
+        let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+        let at = adapter
+            .formats
+            .iter()
+            .position(|f| f.name() == "octet")
+            .expect("the octet format");
+        let mut listing = adapter.formats[at].listing().clone();
+        listing.value = Some(integer_shape);
+        let mut f: Format<(), Octet> = Format::new(
+            "octet",
+            listing,
+            |_| Made::Format(()),
+            |v| {
+                let text = v.as_u64().ok_or("no integer")?.to_string();
+                Octet::parse(&text).map_err(|_| "no octet")
+            },
+            made_up::octet_fields,
+        );
+        let reads: Vec<ReadEntry<(), Octet>> =
+            vec![crate::asks!(read_str, made_up::octet_fields => |f, t| Octet::parse(t))];
+        f.reads = reads;
+        f.refusals = made_up::refusals();
+        f.receiver = receiver;
+        f.unasked = vec![
+            ("value", "a figure of the value"),
+            ("is_zero", "a question"),
+        ];
+        adapter.formats[at] = Box::new(f);
+        let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+        super::surface::surface_faults(&opened)
+    };
+    let named = faults_of(Some(std::any::type_name::<Octet>()));
+    assert!(
+        !named.iter().any(|f| f.contains("parse")),
+        "the receiver named: {named:?}"
+    );
+    let unnamed = faults_of(None);
+    assert!(
+        unnamed.iter().any(|f| f.contains("parse")),
+        "the receiver unsaid: {unnamed:?}"
     );
 }

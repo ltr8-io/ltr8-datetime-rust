@@ -137,6 +137,8 @@ pub struct Plant {
     pub leak_spelt: Option<fn(&[u8]) -> String>,
     /// Every set of options stated unstated, below zero, as an adapter may state them falsely.
     pub unstated: bool,
+    /// The adapter's files read as this text, in place of `tests/hub`.
+    pub adapter_text: Option<&'static str>,
 }
 
 /// A ranged read planted to read past its range.
@@ -176,6 +178,7 @@ impl Plant {
             handed_unstated,
             leak_spelt,
             unstated,
+            adapter_text,
         } = self;
         drop.is_empty()
             && skip.is_empty()
@@ -184,6 +187,7 @@ impl Plant {
             && wrote.is_none()
             && reach.is_none()
             && leak_spelt.is_none()
+            && adapter_text.is_none()
             && ![
                 *unstated,
                 *leak,
