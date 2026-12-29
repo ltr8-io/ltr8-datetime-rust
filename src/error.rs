@@ -1,6 +1,8 @@
 use core::error::Error;
 use core::fmt;
 
+use crate::value::{Date, Duration, OffsetDateTime, OffsetTime, Period};
+
 /// Why a text is refused as no date, time or date-time.
 ///
 /// A reason and its index name the same place in every port of the project. Here the index counts
@@ -110,7 +112,8 @@ pub enum SpanReason {
     Empty,
 }
 
-/// The option that a text or a value breaks.
+/// The bound of a format that a text or a value breaks: a length, which [`Length`] names, or a
+/// bound on the value or its step, which [`Bound`] names.
 ///
 /// A minor version may add a constraint; a caller that matches every one keeps a default arm. A
 /// `match` that names every member is not complete:
@@ -121,7 +124,6 @@ pub enum SpanReason {
 ///     match value {
 ///         Constraint::MinLength => {}
 ///         Constraint::MaxLength => {}
-///         Constraint::FractionDigits => {}
 ///         Constraint::Min => {}
 ///         Constraint::ExclusiveMin => {}
 ///         Constraint::Max => {}
@@ -130,6 +132,9 @@ pub enum SpanReason {
 ///     }
 /// }
 /// ```
+///
+/// [`Length`]: SpanParserError::Length
+/// [`Bound`]: SpanParserError::Bound
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Constraint {
@@ -138,8 +143,6 @@ pub enum Constraint {
     /// A duration's or a period's text is longer than `max_length`, which is 64 where it is not
     /// set.
     MaxLength,
-    /// The fraction is not a whole number of 10^-n seconds, where n is `fraction_digits`.
-    FractionDigits,
     /// The value is before `min`.
     Min,
     /// The value is not after `exclusive_min`.
@@ -170,14 +173,46 @@ pub enum Limit {
     MonthsRange,
 }
 
-/// A text refused, or a text or a value that a parser's options refuse, of a date, a time or a
-/// date-time.
+/// The bound or the step of a date's, a time's or a date-time's format that a value breaks, in its
+/// own type: a [`DateFormat`](crate::DateFormat)'s is a `Date`, and so on.
 ///
-/// A refusal holds nothing of the text, so it is safe to log, and a constraint's refusal holds no
-/// value: the `violation` of a parser judges one that the caller holds.
+/// A minor version may add a member; a caller that matches every one keeps a default arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DateTimeBound {
+    /// A bound of a [`DateFormat`](crate::DateFormat).
+    Date(Date),
+    /// A bound of a [`TimeFormat`](crate::TimeFormat).
+    Time(OffsetTime),
+    /// A bound of a [`DateTimeFormat`](crate::DateTimeFormat).
+    DateTime(OffsetDateTime),
+}
+
+/// The bound or the step of a duration's or a period's format that a value breaks, in its own
+/// type.
 ///
-/// Both variants are `#[non_exhaustive]`, so that a member can be added to either, if it is
-/// `Copy`, as the type is, and a program cannot make one:
+/// A minor version may add a member; a caller that matches every one keeps a default arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SpanBound {
+    /// A bound or the step of a [`DurationFormat`](crate::DurationFormat).
+    Duration(Duration),
+    /// A bound or the step of a [`PeriodFormat`](crate::PeriodFormat).
+    Period(Period),
+}
+
+/// A text refused, or a text or a value that a format's options refuse, of a date, a time or a
+/// date-time: what every read and write of a [`DateFormat`](crate::DateFormat), a
+/// [`TimeFormat`](crate::TimeFormat) and a [`DateTimeFormat`](crate::DateTimeFormat) answers when
+/// it refuses.
+///
+/// It holds nothing of the text or of the value read or written, so it is safe to log: a reason
+/// and an index, a limit and its figure, or which option was broken and the option's own figure or
+/// bound. A caller that wants an error of its own makes it from this one at the call, with
+/// `map_err` or a `From` of its own, where it holds the text and the format.
+///
+/// Every variant is `#[non_exhaustive]`, so that a member can be added to it, and a program cannot
+/// make one:
 ///
 /// ```compile_fail,E0639
 /// use ltr8_datetime::{DateTimeParserError, DateTimeReason};
@@ -185,8 +220,8 @@ pub enum Limit {
 /// ```
 ///
 /// ```compile_fail,E0639
-/// use ltr8_datetime::{Constraint, DateTimeParserError};
-/// let _ = DateTimeParserError::Constraint { constraint: Constraint::Min, bound: None };
+/// use ltr8_datetime::DateTimeParserError;
+/// let _ = DateTimeParserError::FractionDigits { bound: 3 };
 /// ```
 ///
 /// A `match` that names every member is not complete, since a member can be added:
@@ -195,9 +230,11 @@ pub enum Limit {
 /// use ltr8_datetime::DateTimeParserError;
 /// fn names(value: DateTimeParserError) {
 ///     match value {
-///         DateTimeParserError::Syntax{..} => {}
-///         DateTimeParserError::Constraint{..} => {}
-///         DateTimeParserError::Limit{..} => {}
+///         DateTimeParserError::Syntax { .. } => {}
+///         DateTimeParserError::Bound { .. } => {}
+///         DateTimeParserError::FractionDigits { .. } => {}
+///         DateTimeParserError::Limit { .. } => {}
+///         DateTimeParserError::Unwritable { .. } => {}
 ///     }
 /// }
 /// ```
@@ -205,39 +242,57 @@ pub enum Limit {
 #[non_exhaustive]
 pub enum DateTimeParserError {
     /// The text is no date, time or date-time.
+    ///
+    /// A read gives it, and a write of a text (`write_str`), which judges the text as a read does.
+    /// A write of a value or of its parts never gives it.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: DateTimeReason,
-        /// Where, in bytes from the start of what was read, which stands before a character.
+        /// Where, in bytes from the start of the text given, which stands before a character.
         index: usize,
     },
-    /// The text is a date, a time or a date-time that the parser's options refuse.
+    /// The value read, or the value to be written, is outside a bound of the format: `min`,
+    /// `exclusive_min`, `max` or `exclusive_max`.
     #[non_exhaustive]
-    Constraint {
-        /// The option that is broken.
+    Bound {
+        /// Which bound: `Min`, `ExclusiveMin`, `Max` or `ExclusiveMax`.
         constraint: Constraint,
-        /// The figure the text's length was held to, in code points: `min_length` or
-        /// `max_length`, `None` for every other option. It is the option's figure, and nothing of
-        /// the text.
-        bound: Option<usize>,
+        /// The format's bound, in its own type: the format's figure, and nothing of the text.
+        bound: DateTimeBound,
     },
-    /// The text passes a limit that no option moves.
+    /// The fraction of a second of the value read, or to be written, is no whole number of
+    /// 10^-`bound` seconds: it has more places than the format's `fraction_digits`.
+    #[non_exhaustive]
+    FractionDigits {
+        /// The format's `fraction_digits`, 0 to 9.
+        bound: u64,
+    },
+    /// The text passes a limit that no option moves. A read gives it, and a write of a text.
     #[non_exhaustive]
     Limit {
         /// Which limit.
         limit: Limit,
         /// The figure of the limit the text passed.
         bound: i64,
-        /// Where, in bytes from the start of what was read, as the syntax refusal's index is.
+        /// Where, in bytes from the start of the text given, as the syntax refusal's index is.
         index: usize,
+    },
+    /// Parts given to a write that make no value of the library, and so have no text: a month of
+    /// 13, a year past 9999. Only a write of parts gives it; no read does, and no write of a value.
+    #[non_exhaustive]
+    Unwritable {
+        /// The first part that is wrong, as the value's constructor names it.
+        reason: RangeError,
     },
 }
 
-/// A text refused, or a text or a value that a parser's options refuse, of a duration or a period.
+/// A text refused, or a text or a value that a format's options refuse, of a duration or a period:
+/// what every read and write of a [`DurationFormat`](crate::DurationFormat) and a
+/// [`PeriodFormat`](crate::PeriodFormat) answers when it refuses.
 ///
-/// A refusal holds nothing of the text, and a constraint's refusal holds no value. Both variants
-/// are `#[non_exhaustive]`, as those of [`DateTimeParserError`] are.
+/// It holds nothing of the text or of the value, as [`DateTimeParserError`] holds none. Every
+/// variant is `#[non_exhaustive]`, as those of [`DateTimeParserError`] are.
 ///
 /// ```compile_fail,E0639
 /// use ltr8_datetime::{SpanParserError, SpanReason};
@@ -246,7 +301,7 @@ pub enum DateTimeParserError {
 ///
 /// ```compile_fail,E0639
 /// use ltr8_datetime::{Constraint, SpanParserError};
-/// let _ = SpanParserError::Constraint { constraint: Constraint::Min, bound: None };
+/// let _ = SpanParserError::Length { constraint: Constraint::MaxLength, count: 65, bound: 64 };
 /// ```
 ///
 /// A `match` that names every member is not complete, since a member can be added:
@@ -255,44 +310,90 @@ pub enum DateTimeParserError {
 /// use ltr8_datetime::SpanParserError;
 /// fn names(value: SpanParserError) {
 ///     match value {
-///         SpanParserError::Syntax{..} => {}
-///         SpanParserError::Constraint{..} => {}
-///         SpanParserError::Limit{..} => {}
+///         SpanParserError::Syntax { .. } => {}
+///         SpanParserError::Length { .. } => {}
+///         SpanParserError::Bound { .. } => {}
+///         SpanParserError::FractionDigits { .. } => {}
+///         SpanParserError::Limit { .. } => {}
+///         SpanParserError::Unwritable { .. } => {}
 ///     }
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SpanParserError {
-    /// The text is no duration or period.
+    /// The text is no duration or period. A read gives it, and a write of a text.
     #[non_exhaustive]
     Syntax {
         /// What is wrong.
         reason: SpanReason,
-        /// Where, in bytes from the start of what was read, which stands before a character.
+        /// Where, in bytes from the start of the text given, which stands before a character.
         index: usize,
     },
-    /// The text is of a length that the parser's options refuse, whatever else is wrong with it,
-    /// or it is a duration or a period that they refuse.
+    /// The text read, or the text a write would append, is of a length that the format's options
+    /// refuse, whatever else is wrong with it.
     #[non_exhaustive]
-    Constraint {
-        /// The option that is broken.
+    Length {
+        /// Which bound is broken: `MinLength` or `MaxLength`.
         constraint: Constraint,
-        /// The figure the text's length was held to, in code points: `min_length` or
-        /// `max_length`, `None` for every other option. It is the option's figure, and nothing of
-        /// the text.
-        bound: Option<usize>,
+        /// The length, in code points: of the text a read was given, counted only for this error,
+        /// or of the text a write would have appended.
+        count: u64,
+        /// The bound in force, in code points: the format's `min_length` or `max_length`.
+        bound: u64,
     },
-    /// The text passes a limit that no option moves.
+    /// The value read, or the value to be written, is outside a bound of the format, or off its
+    /// step: `min`, `exclusive_min`, `max`, `exclusive_max` or `multiple_of`.
+    #[non_exhaustive]
+    Bound {
+        /// Which bound: `Min`, `ExclusiveMin`, `Max`, `ExclusiveMax` or `MultipleOf`.
+        constraint: Constraint,
+        /// The format's bound or step, in its own type.
+        bound: SpanBound,
+    },
+    /// The fraction of a second of a duration is no whole number of 10^-`bound` seconds. A period
+    /// has no fraction, and never gives it.
+    #[non_exhaustive]
+    FractionDigits {
+        /// The format's `fraction_digits`, 0 to 9.
+        bound: u64,
+    },
+    /// The text passes a limit that no option moves. A read gives it, and a write of a text.
     #[non_exhaustive]
     Limit {
         /// Which limit.
         limit: Limit,
         /// The figure of the limit the text passed.
         bound: i64,
-        /// Where, in bytes from the start of what was read, as the syntax refusal's index is.
+        /// Where, in bytes from the start of the text given, as the syntax refusal's index is.
         index: usize,
     },
+    /// Parts given to a write that make no value: a duration of `i64::MIN` nanoseconds, which is
+    /// past the range. Only a duration's write of parts gives it.
+    #[non_exhaustive]
+    Unwritable {
+        /// What is wrong, as the value's constructor names it.
+        reason: RangeError,
+    },
+}
+
+impl fmt::Display for DateTimeBound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Date(date) => date.fmt(f),
+            Self::Time(time) => time.fmt(f),
+            Self::DateTime(date_time) => date_time.fmt(f),
+        }
+    }
+}
+
+impl fmt::Display for SpanBound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Duration(duration) => duration.fmt(f),
+            Self::Period(period) => period.fmt(f),
+        }
+    }
 }
 
 impl fmt::Display for DateTimeParserError {
@@ -316,8 +417,10 @@ impl fmt::Display for DateTimeParserError {
                 })?;
                 write!(f, ", at byte {index}")
             }
-            Self::Constraint { constraint, .. } => constraint_message(*constraint, f),
+            Self::Bound { constraint, bound } => bound_message(*constraint, bound, f),
+            Self::FractionDigits { bound } => fraction_message(*bound, f),
             Self::Limit { limit, index, .. } => limit_message(*limit, *index, f),
+            Self::Unwritable { reason } => unwritable_message(*reason, f),
         }
     }
 }
@@ -337,8 +440,15 @@ impl fmt::Display for SpanParserError {
                 })?;
                 write!(f, ", at byte {index}")
             }
-            Self::Constraint { constraint, .. } => constraint_message(*constraint, f),
+            Self::Length {
+                constraint,
+                count,
+                bound,
+            } => length_message(*constraint, *count, *bound, f),
+            Self::Bound { constraint, bound } => bound_message(*constraint, bound, f),
+            Self::FractionDigits { bound } => fraction_message(*bound, f),
             Self::Limit { limit, index, .. } => limit_message(*limit, *index, f),
+            Self::Unwritable { reason } => unwritable_message(*reason, f),
         }
     }
 }
@@ -352,17 +462,48 @@ fn limit_message(limit: Limit, index: usize, f: &mut fmt::Formatter<'_>) -> fmt:
     write!(f, ", at byte {index}")
 }
 
-fn constraint_message(constraint: Constraint, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    f.write_str(match constraint {
-        Constraint::MinLength => "the text is shorter than min_length, counted in code points",
-        Constraint::MaxLength => "the text is longer than max_length, counted in code points",
-        Constraint::FractionDigits => "the fraction has more places than fraction_digits",
-        Constraint::Min => "the value is before min",
-        Constraint::ExclusiveMin => "the value is not after exclusive_min",
-        Constraint::Max => "the value is after max",
-        Constraint::ExclusiveMax => "the value is not before exclusive_max",
-        Constraint::MultipleOf => "the value is no multiple of multiple_of",
-    })
+fn length_message(
+    constraint: Constraint,
+    count: u64,
+    bound: u64,
+    f: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    let than = match constraint {
+        Constraint::MinLength => "shorter than min_length",
+        _ => "longer than max_length",
+    };
+    let points = if count == 1 {
+        "code point"
+    } else {
+        "code points"
+    };
+    write!(f, "the text is {count} {points}, {than}, {bound}")
+}
+
+fn bound_message(
+    constraint: Constraint,
+    bound: &dyn fmt::Display,
+    f: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    let what = match constraint {
+        Constraint::Min => "before min",
+        Constraint::ExclusiveMin => "not after exclusive_min",
+        Constraint::Max => "after max",
+        Constraint::ExclusiveMax => "not before exclusive_max",
+        _ => "no multiple of multiple_of",
+    };
+    write!(f, "the value is {what}, {bound}")
+}
+
+fn fraction_message(bound: u64, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(
+        f,
+        "the fraction has more places than fraction_digits, {bound}"
+    )
+}
+
+fn unwritable_message(reason: RangeError, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "parts that make no value, and have no text: {reason}")
 }
 
 impl Error for DateTimeParserError {}
@@ -372,7 +513,8 @@ impl Error for SpanParserError {}
 /// that the library's range does not hold.
 ///
 /// It names the first field that is wrong, in the order the constructor takes them. It holds no
-/// value.
+/// value. A write of parts that make no value refuses them with it, as the `Unwritable` of the
+/// format's error.
 ///
 /// A minor version may add a reason; a caller that matches every reason keeps a default arm. A
 /// `match` that names every member is not complete:
@@ -443,7 +585,7 @@ impl fmt::Display for RangeError {
 
 impl Error for RangeError {}
 
-/// Options that make no parser. Its message says why.
+/// Options that make no format. Its message says why.
 ///
 /// Its field is private, so that a program cannot make one, and a reason can be added:
 ///

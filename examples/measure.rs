@@ -11,30 +11,28 @@
 //! - `duration-parts`: `P1DT2H3M4.567890123S`, a text of every part, and `duration-large`:
 //!   `PT2562047H47M16.854775807S`, the greatest.
 //! - `fault-date-time`, `fault-duration-512`, `fault-period-512`: a fault at the last octet.
-//! - `refuse-length`: a text of 1 GiB of zero bytes, refused for its size alone, never touched.
+//! - `refuse-length`: a text of 1 GiB of zero bytes, refused for its size alone by the quiet read,
+//!   never touched.
 //! - `refuse-length-band`: a text of 256 octets of `0`, which is past the limit of 64 and not more
 //!   than four times it, so that the count of code points reads it, as far as the answer needs.
 //!   `refuse-length-band-wide`: the dearest of them, 63 characters of four octets and `xyz`.
-//! - `write-date-time`, `write-duration`, `write-period`: the text of a value, to a sink that holds
-//!   nothing.
+//! - `write-date-time`, `write-duration`, `write-period`: the text of a value, by the standard
+//!   format's write, to a `String` that has room for it.
 //! - `instant`: the nanoseconds since the epoch of a date-time.
 
 use std::env;
-use std::fmt::Write;
 use std::hint::black_box;
 use std::time::Instant;
 
-use ltr8_datetime::{
-    Date, Duration, DurationParser, OffsetDateTime, OffsetTime, Period, PeriodParser,
-};
+use ltr8_datetime::{DateFormat, DateTimeFormat, DurationFormat, PeriodFormat, TimeFormat};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     let [_, what] = &args[..] else {
         panic!("measure <what>")
     };
-    let duration_512 = DurationParser::builder().max_length(512).build().unwrap();
-    let period_512 = PeriodParser::builder().max_length(512).build().unwrap();
+    let duration_512 = DurationFormat::builder().max_length(512).build().unwrap();
+    let period_512 = PeriodFormat::builder().max_length(512).build().unwrap();
     let zeros = |length: usize, head: &str, tail: &str| {
         format!(
             "{head}{}{tail}",
@@ -42,13 +40,14 @@ fn main() {
         )
     };
     let expected = expected(what);
+    let mut out = String::with_capacity(64);
     let (answer, nanos) = match what.as_str() {
         "date" => {
             let text = "2026-12-31";
             run(
                 expected,
                 2_000_000,
-                || Date::parse(text),
+                || DateFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -57,7 +56,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetTime::parse(text),
+                || TimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -66,7 +65,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetDateTime::parse(text),
+                || DateTimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -75,7 +74,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetDateTime::parse(text),
+                || DateTimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -84,7 +83,7 @@ fn main() {
             run(
                 expected,
                 200_000,
-                || Duration::parse(&text),
+                || DurationFormat::STANDARD.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -93,7 +92,7 @@ fn main() {
             run(
                 expected,
                 200_000,
-                || Period::parse(&text),
+                || PeriodFormat::STANDARD.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -102,7 +101,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || duration_512.parse(&text),
+                || duration_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -111,7 +110,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || period_512.parse(&text),
+                || period_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -121,7 +120,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || duration_512.parse(&text),
+                || duration_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -130,7 +129,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || period_512.parse(&text),
+                || period_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -146,7 +145,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || duration_512.parse(&text),
+                || duration_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -155,7 +154,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || Duration::parse(text),
+                || DurationFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -164,7 +163,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || Duration::parse(text),
+                || DurationFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -173,7 +172,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || OffsetDateTime::parse(text),
+                || DateTimeFormat::STANDARD.read(text),
                 |a| format!("{a:?}"),
             )
         }
@@ -182,7 +181,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || duration_512.parse(&text),
+                || duration_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -191,7 +190,7 @@ fn main() {
             run(
                 expected,
                 100_000,
-                || period_512.parse(&text),
+                || period_512.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -200,7 +199,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || Duration::parse(&text),
+                || DurationFormat::STANDARD.try_read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -209,7 +208,7 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || Duration::parse(&text),
+                || DurationFormat::STANDARD.read(&text),
                 |a| format!("{a:?}"),
             )
         }
@@ -218,39 +217,57 @@ fn main() {
             run(
                 expected,
                 2_000_000,
-                || Duration::parse(&text),
+                || DurationFormat::STANDARD.read(&text),
                 |a| format!("{a:?}"),
             )
         }
         "write-date-time" => {
-            let value = OffsetDateTime::parse("2026-12-31T23:59:59.999999999+23:59").unwrap();
+            let value = DateTimeFormat::STANDARD
+                .read("2026-12-31T23:59:59.999999999+23:59")
+                .unwrap();
             run(
                 expected,
                 2_000_000,
-                || sink(&value),
+                || {
+                    out.clear();
+                    DateTimeFormat::STANDARD.write(&mut out, value).unwrap();
+                    out.len()
+                },
                 |a| format!("{a} octets"),
             )
         }
         "write-duration" => {
-            let value = Duration::parse("-PT2562047H47M16.854775807S").unwrap();
+            let value = DurationFormat::STANDARD
+                .read("-PT2562047H47M16.854775807S")
+                .unwrap();
             run(
                 expected,
                 2_000_000,
-                || sink(&value),
+                || {
+                    out.clear();
+                    DurationFormat::STANDARD.write(&mut out, value).unwrap();
+                    out.len()
+                },
                 |a| format!("{a} octets"),
             )
         }
         "write-period" => {
-            let value = Period::parse("-P178956970Y8M").unwrap();
+            let value = PeriodFormat::STANDARD.read("-P178956970Y8M").unwrap();
             run(
                 expected,
                 2_000_000,
-                || sink(&value),
+                || {
+                    out.clear();
+                    PeriodFormat::STANDARD.write(&mut out, value).unwrap();
+                    out.len()
+                },
                 |a| format!("{a} octets"),
             )
         }
         "instant" => {
-            let value = OffsetDateTime::parse("2026-12-31T23:59:59.999999999+23:59").unwrap();
+            let value = DateTimeFormat::STANDARD
+                .read("2026-12-31T23:59:59.999999999+23:59")
+                .unwrap();
             run(
                 expected,
                 2_000_000,
@@ -261,20 +278,6 @@ fn main() {
         other => panic!("{other} is no measure"),
     };
     println!("{what}: {answer}, {nanos:.1} ns");
-}
-
-/// A writer that holds nothing and counts, so that the clock holds the formatting alone.
-fn sink(value: &impl std::fmt::Display) -> usize {
-    struct Count(usize);
-    impl Write for Count {
-        fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0 += text.len();
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    write!(count, "{value}").unwrap();
-    count.0
 }
 
 /// The time of one call, the best of five runs of `turns` calls each. The answer is shown after
@@ -329,12 +332,14 @@ fn expected(what: &str) -> &'static str {
         "date-time-short" => {
             "Ok(OffsetDateTime { date: Date { year: 2026, month: 1, day: 1 }, time: OffsetTime { \
              hour: 0, minute: 0, second: 0, nanosecond: 0, offset_minutes: 0, \
-             unknown_offset: false } })"
+             unknown_offset: true } })"
         }
         "duration" | "duration-512" => "Ok(Duration { nanoseconds: 5000000000 })",
         "period" | "period-512" => "Ok(Period { months: 5 })",
-        "duration-nines-512" => "Err(Syntax { reason: Magnitude, index: 2 })",
-        "period-nines-512" => "Err(Syntax { reason: MonthsRange, index: 1 })",
+        "duration-nines-512" => {
+            "Err(Limit { limit: Magnitude, bound: 9223372036854775807, index: 2 })"
+        }
+        "period-nines-512" => "Err(Limit { limit: MonthsRange, bound: 2147483647, index: 1 })",
         "duration-mixed-512" => "Ok(Duration { nanoseconds: 93784500000000 })",
         "duration-parts" => "Ok(Duration { nanoseconds: 93784567890123 })",
         "duration-large" => "Ok(Duration { nanoseconds: 9223372036854775807 })",
@@ -342,9 +347,9 @@ fn expected(what: &str) -> &'static str {
         "fault-duration-512" | "fault-period-512" => {
             "Err(Syntax { reason: Designator, index: 511 })"
         }
-        "refuse-length" | "refuse-length-band" | "refuse-length-band-wide" => {
-            "Err(Constraint { constraint: MaxLength })"
-        }
+        "refuse-length" => "None",
+        "refuse-length-band" => "Err(Length { constraint: MaxLength, count: 256, bound: 64 })",
+        "refuse-length-band-wide" => "Err(Length { constraint: MaxLength, count: 66, bound: 64 })",
         "write-date-time" => "35 octets",
         "write-duration" => "27 octets",
         "write-period" => "14 octets",

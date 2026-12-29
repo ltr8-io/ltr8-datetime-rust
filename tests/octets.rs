@@ -3,8 +3,8 @@
 //! a range of a larger text and with a fault before it.
 
 use ltr8_datetime::{
-    Date, DateTimeParserError, DateTimeReason, Duration, OffsetDateTime, OffsetTime, Period,
-    SpanParserError, SpanReason,
+    DateFormat, DateTimeFormat, DateTimeParserError, DateTimeReason, DurationFormat, PeriodFormat,
+    SpanParserError, SpanReason, TimeFormat,
 };
 
 /// The reason and the index of a refusal of any of the five, by their names.
@@ -67,19 +67,19 @@ const FORM: &[u8] = b"0123456789-:.TtZzPWDHMSY+";
 type Read = fn(&[u8]) -> Option<(&'static str, usize)>;
 
 fn read_date(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(Date::parse(text))
+    refusal(DateFormat::STANDARD.read(text))
 }
 fn read_time(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(OffsetTime::parse(text))
+    refusal(TimeFormat::STANDARD.read(text))
 }
 fn read_date_time(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(OffsetDateTime::parse(text))
+    refusal(DateTimeFormat::STANDARD.read(text))
 }
 fn read_duration(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(Duration::parse(text))
+    refusal(DurationFormat::STANDARD.read(text))
 }
 fn read_period(text: &[u8]) -> Option<(&'static str, usize)> {
-    refusal(Period::parse(text))
+    refusal(PeriodFormat::STANDARD.read(text))
 }
 
 /// A valid text, and for each of its places what stands there: a digit that any digit may replace,
@@ -226,7 +226,7 @@ fn octets_that_are_no_utf_8_are_refused_by_every_entry_point_where_they_stand() 
 fn an_index_counts_bytes() {
     // A character beyond ASCII is refused where it stands, so the index is its first byte, which
     // follows ASCII alone.
-    let error = Date::parse("2026-0\u{e9}-01").unwrap_err();
+    let error = DateFormat::STANDARD.read("2026-0\u{e9}-01").unwrap_err();
     assert!(matches!(
         error,
         DateTimeParserError::Syntax {
@@ -235,7 +235,7 @@ fn an_index_counts_bytes() {
             ..
         }
     ));
-    let error = Duration::parse("PT1\u{20ac}").unwrap_err();
+    let error = DurationFormat::STANDARD.read("PT1\u{20ac}").unwrap_err();
     assert!(matches!(
         error,
         SpanParserError::Syntax {
@@ -246,9 +246,24 @@ fn an_index_counts_bytes() {
     ));
     let text = String::from("2026-01-01");
     let bytes = text.clone().into_bytes();
-    assert_eq!(Date::parse(&text), Date::parse(&bytes));
-    assert_eq!(Date::parse(&text), Date::parse(text.as_str()));
-    assert_eq!(Date::parse(&text), Date::parse(&bytes[..]));
-    assert_eq!(Date::parse(&text), Date::parse(b"2026-01-01"));
-    assert_eq!(Date::parse(&text), Date::parse(&b"2026-01-01"[..]));
+    assert_eq!(
+        DateFormat::STANDARD.read(&text),
+        DateFormat::STANDARD.read(&bytes)
+    );
+    assert_eq!(
+        DateFormat::STANDARD.read(&text),
+        DateFormat::STANDARD.read(text.as_str())
+    );
+    assert_eq!(
+        DateFormat::STANDARD.read(&text),
+        DateFormat::STANDARD.read(&bytes[..])
+    );
+    assert_eq!(
+        DateFormat::STANDARD.read(&text),
+        DateFormat::STANDARD.read(b"2026-01-01")
+    );
+    assert_eq!(
+        DateFormat::STANDARD.read(&text),
+        DateFormat::STANDARD.read(&b"2026-01-01"[..])
+    );
 }

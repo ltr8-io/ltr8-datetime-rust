@@ -4,8 +4,10 @@ A Rust library that reads and writes a date, a time with its offset, a date-time
 duration and a period, strictly.
 
 `src/read.rs` judges a text in one pass over its octets, `src/value.rs` holds the five values,
-`src/write.rs` their text, `src/parser.rs` the parsers, their options and the judging of a length,
-`src/error.rs` the refusals, and `src/lib.rs` the exports. `examples/measure.rs` measures time.
+`src/write.rs` spells their text on the stack, `src/format.rs` the formats, their options, the
+judging of a length and of the options, and every read and write, `src/sink.rs` the sealed `Sink`
+a write appends to, `src/error.rs` the refusals, and `src/lib.rs` the exports.
+`examples/measure.rs` measures time.
 
 `README.md` is the account a consumer reads.
 
@@ -25,8 +27,9 @@ Five rules are the project's:
   RFC 3339, and never by what another port answers. What the hub does not answer is asked there.
 - **The value's type is the library's own**, since Rust has no type that holds each of the five
   exactly. A text is anything that gives its bytes, and the library judges every octet itself.
-- **A read refuses with a typed error** that carries a stable reason and an index, or the option
-  broken. They are the contract between ports; the message is this port's own. No read panics.
+- **A read and a write refuse with a typed error** that carries a stable reason and an index, or
+  the option broken and its bound. They are the contract between ports; the message is this port's
+  own. No read or write panics.
 - **A change starts from an issue at the hub**, which a commit and a pull request name as
   `Refs ltr8-io/ltr8-datetime#N` and never close. No issue is opened here, and no pull request is
   taken from outside the project (`CONTRIBUTING.md`).
@@ -49,9 +52,10 @@ cargo build --locked --target thumbv7m-none-eabi    # a target with no standard 
 ```
 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. A
-toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The
-test of `tests/limits.rs` that refuses a text of 1 GiB makes it of zero bytes, which no read
-touches. `tests/second_reading.rs` takes about a minute in a debug build.
+toolchain is named on the command line to run another than the default: `cargo +1.85 test`. The test
+of `tests/limits.rs` that refuses a text of 1 GiB makes it of zero bytes, which no quiet read
+touches, and which `read` counts for its error. `tests/second_reading.rs` takes about a minute in a
+debug build.
 
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
@@ -115,8 +119,8 @@ major version is the project's, released in every port together under the hub's
 
 - One runtime dependency, `ltr8-unicode-units` (`"1.0"`), of the ltr8 family, and `serde_json` the
   only dev-dependency, at 1.0.30, the oldest that is tested (`scripts/test-lowest.sh`).
-  `#![no_std]`, and `alloc` only through that dependency, which this crate takes with its default
-  `alloc` feature and which declares `extern crate alloc`, and no unsafe code in the library, which
+  `#![no_std]` with `alloc`, for the `String` and `Vec<u8>` a write appends to, and no unsafe code
+  in the library, which
   `src/lib.rs` forbids by a line a test requires
   (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`). `Cargo.toml` denies it elsewhere,
   and `tests/allocations.rs` alone allows it, for an allocator that counts.
@@ -138,24 +142,31 @@ major version is the project's, released in every port together under the hub's
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 20 of `lone_surrogates` and the 14 of the
-  writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`**, which the port declares it lacks: no `str` of
-  Rust's holds a lone surrogate, and no value of this library has a year past 9999, a duration past
-  its range or a period past it. The 488 of `octets` run, since a read takes bytes that are no
-  UTF-8 (`tests/hub`). The counts are asserted by family and in all, and so is the README's table of
-  capabilities. The 7 cases that state an option below 0 run as refusals of the options, since a
-  `usize` cannot hold one (`the_port_answers_every_case`). A case of an option that the reader does
-  not know fails (`a_case_of_an_option_not_known_fails`), a wrong answer is found
-  (`a_wrong_answer_fails`, `scripts/test-planted.sh`), an index past the end of its text is a fault
-  of the suite (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
+- **Every case of the hub's suite runs and passes, but the 1,451 of `epoch_seconds`, the 20 of
+  `lone_surrogates` and the 14 of the writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`**, which the
+  port declares it lacks: it has no format of a count of seconds, no `str` of Rust's holds a lone
+  surrogate, and no value of this library has a year past 9999, a duration past its range or a
+  period past it. The 511 of `octets` are counted, and those of the five formats run, since a read
+  takes bytes that are no UTF-8 (`tests/hub`). The counts are asserted by family, by format and in
+  all, and so is the README's table of capabilities. The 7 cases that state an option below 0 run
+  as refusals of the options, since a `u64` cannot hold one (`the_port_answers_every_case`). Each
+  case is asked of every read of its format, which are held to agree, and of every write: an
+  accepted value is written by value and by parts into a `String` and a `Vec<u8>`, read back, and
+  its text written as given; a refused text's write as given is refused with the read's error; and
+  a refusal of an option is the write's refusal of the value too (`judge`, `Fmt::ask`,
+  `Fmt::write`). A case of an option that the reader does not know fails
+  (`a_case_of_an_option_not_known_fails`), a wrong answer is found (`a_wrong_answer_fails`,
+  `scripts/test-planted.sh`), an index past the end of its text is a fault of the suite
+  (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
   (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
   (`a_suite_of_another_version_is_refused_by_name`).
 - **The length is judged first, in code points**, and from the length of the text in octets alone
   where that settles it: a text of more than four times the maximum, or of fewer octets than the
   least, is refused unread, and one between is counted
   (`the_length_is_refused_whatever_else_is_wrong`, `the_length_is_counted_in_code_points`, a unit
-  test of `src/parser.rs`). That a text of 1 GiB is not read in full is held by the time of its
-  refusal, the one clock in a test (`a_text_of_any_size_is_refused_for_its_size_alone`).
+  test of `src/format.rs`). That a text of 1 GiB is not read in full by a read that makes no error
+  is held by the time of its refusal, the one clock in a test, and `read`'s count of it for its
+  error is exact (`a_text_of_any_size_is_refused_for_its_size_alone`).
 - **The default maximum is 64 code points and the upper bound 512**, each read at its size and one
   more, through every read
   (`a_duration_or_a_period_of_64_code_points_is_read_and_one_more_is_refused`,
@@ -163,18 +174,37 @@ Each is easy to break silently; the test that holds it is named.
   ill-formed octets, counted as one (`a_character_counts_one_code_point`), a range of a larger text
   held to its own length (`a_range_is_held_to_its_own_length`), and a `min_length` read the same way
   (`a_text_shorter_than_min_length_is_refused_and_one_as_long_is_read`).
-- **Options that are not allowed make no parser, with the message that says which, and options that
-  admit nothing do** (`options_that_are_not_allowed_make_no_parser`,
-  `a_length_that_admits_no_text_makes_no_parser`, `options_that_admit_nothing_make_a_parser`). A
-  setter called twice keeps the second (`an_option_given_twice_keeps_the_second`).
+- **Options that are not allowed make no format, with the message that says which, and options that
+  admit nothing do** (`options_that_are_not_allowed_make_no_format`,
+  `a_length_that_admits_no_text_makes_no_format`, `options_that_admit_nothing_make_a_format`). A
+  setter called twice keeps the second, and two formats of the same options in force are equal
+  (`an_option_given_twice_keeps_the_second`). A format built again from its accessors is equal to
+  it (`a_format_is_built_again_from_its_accessors_and_shared`).
 - **The options are judged in the order of the contract**
-  (`the_first_option_that_is_broken_is_named`), and each bound at and either side of the bound
-  (`each_bound_is_judged_at_the_bound_and_either_side`), a time by its time of day at UTC
-  (`a_time_is_bound_by_its_time_of_day_at_utc`), a date-time by its instant, over more than 64 bits
-  (`a_date_time_is_bound_by_its_instant`), a duration and a period by their signed value
-  (`a_duration_is_bound_by_its_signed_length_and_a_period_by_its_signed_months`), the fraction by
-  its places (`a_fraction_is_a_whole_number_of_the_places_given`) and a step by magnitude
+  (`the_first_option_that_is_broken_is_named`), and each bound at and either side of the bound,
+  by a read and by a write (`each_bound_is_judged_at_the_bound_and_either_side`), a time by its time
+  of day at UTC (`a_time_is_bound_by_its_time_of_day_at_utc`), a date-time by its instant, over more
+  than 64 bits (`a_date_time_is_bound_by_its_instant`), a duration and a period by their signed
+  value (`a_duration_is_bound_by_its_signed_length_and_a_period_by_its_signed_months`), the fraction
+  by its places (`a_fraction_is_a_whole_number_of_the_places_given`) and a step by magnitude
   (`a_duration_is_a_multiple_by_its_magnitude`).
+- **Every read of a format agrees**: a text, its octets and a slice, `read`, `try_read`,
+  `read_str`, `read_value` and the narrower reads, and `is_valid`
+  (`every_read_of_a_text_its_octets_and_a_slice_agree`, and every case of the suite); `read_str`
+  answers the caller's own text (`the_text_as_given_is_the_callers_own`); and the value function is
+  called once, after the text is judged, and never for a text refused
+  (`a_value_function_is_called_once_and_never_for_a_refused_text`).
+- **The write rule**: a value a format reads, its write writes, to a text its read gives back as
+  the same value, and what it refuses to read, its write refuses with the same error, over 20,000
+  random values and options (`a_value_read_is_written_and_read_back_as_the_same_value`,
+  `a_write_is_refused_with_the_error_of_the_read`); the one exception, a length that judges the
+  spelling (`a_write_is_held_to_the_length_of_its_own_spelling`). A write appends the same text into
+  a `String` and a `Vec<u8>`, by value and by parts
+  (`a_write_appends_the_same_text_into_text_and_octets`), and a refused write appends nothing,
+  parts that make no value refused as `Unwritable` (`a_refused_write_appends_nothing`).
+- **A caller binds each format by its one read and one write**, and its own type through the value
+  function and the parts, with an error of its own made at the call (`tests/tie.rs`,
+  `a_callers_own_error_holds_its_own_text`).
 - **Every read agrees with a second reading**, which knows no line of the library: a derivative of
   regular expressions for the forms, a rule of the last character for the reasons, and arithmetic
   held in 128 bits, over every short text, every octet in every place and random texts with faults
@@ -201,37 +231,39 @@ Each is easy to break silently; the test that holds it is named.
   doctest on each holds.
 - **A value is written as the contract writes it**: the fewest fraction digits, an offset of 0 as
   the reading of `Z` says (`Z` for the unknown offset and `+00:00` for a known 0 under the default,
-  RFC 9557's; `-00:00` and `Z` under RFC 3339's, `ZReading` and `text(z_reading)`), a duration in
-  hours, `PT0S` and `P0M` for zero (`a_value_is_written_as_the_contract_writes_it`,
+  RFC 9557's; `-00:00` and `Z` under RFC 3339's, the format's `z_reading`), a duration in hours,
+  `PT0S` and `P0M` for zero (`a_value_is_written_as_the_contract_writes_it`,
   `every_value_is_written_as_the_second_reading_writes_it_and_reads_back`), padded as a `String` is
-  (`a_value_is_padded_as_a_string_is`).
+  by `Display` (`a_value_is_padded_as_a_string_is`, `a_displayed_value_pads_as_a_string_does`).
 - **A `Z` is read as `ZReading` says**, RFC 9557's by default: the unknown offset, where RFC 3339's
-  first text has a known 0. No setting refuses a text or moves a bound, the plain writer writes
-  under the default, and a value made from fields takes the caller's choice of a 0
-  (`tests/z_reading.rs`).
+  first text has a known 0. No setting refuses a text or moves a bound, `Display` writes under the
+  default and a format's write under its own, and a value made from fields takes the caller's
+  choice of a 0 (`tests/z_reading.rs`).
 - **A duration converts to and from `core::time::Duration`** and refuses what the other cannot hold
   (`a_duration_converts_to_and_from_the_standard_librarys`).
-- **A refusal says what it says, and holds nothing of the text**: each message and each `Debug` is
-  compared whole (`a_refusal_of_a_date_or_time_says_what_and_where`,
+- **A refusal says what it says, and holds nothing of the text or the value**: each message and
+  each `Debug` is compared whole (`a_refusal_of_a_date_or_time_says_what_and_where`,
   `a_refusal_of_a_span_says_what_and_where`, `a_refusal_of_an_option_names_it_and_holds_no_value`,
   `a_refusal_holds_nothing_of_a_text_whatever_it_is`, `a_value_out_of_range_says_which_field`).
   No message, `Debug`, field or source holds a character of the text or names one by its code
   point, for a length, a character beyond ASCII and octets that are no UTF-8
   (`a_refusal_for_a_length_or_a_character_holds_no_character_and_names_none`).
-- **The errors, the reasons and `Constraint` and `RangeError` are `#[non_exhaustive]`**, which a
-  `compile_fail,E0004` doctest on each holds: a `match` that names every member is refused. So are
-  the variants of both errors, which a `compile_fail,E0639` doctest on each holds: a program cannot
-  make one. `BuildError`'s field is private, held by a `compile_fail` doctest.
-- **Every setter, `build` and every constructor is `const`**, so a `static` holds a parser that uses
-  every option (`a_parser_and_a_builder_can_be_constants`, `values_are_constants`).
-- **Every public type is `Copy`, `Eq`, `Hash`, `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**
-  (`each_type_is_plain_data`), and an error has no source
-  (`each_error_is_an_error_without_a_source`).
-- **The library has one dependency, of the family, and allocates nothing itself**, though a
-  `no_std` program needs a global allocator for the dependency's crate
-  (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`): CI builds for `thumbv7m-none-eabi`,
-  and a read, a refusal, a judgement and a write make no allocation
-  (`a_read_a_refusal_and_a_judgement_allocate_nothing`, `tests/allocations.rs`).
+- **The errors, the reasons, `Constraint`, `DateTimeBound`, `SpanBound` and `RangeError` are
+  `#[non_exhaustive]`**, which a `compile_fail,E0004` doctest on each of the errors, the reasons,
+  `Constraint` and `RangeError` holds: a `match` that names every member is refused. So are the
+  variants of both errors, which a `compile_fail,E0639` doctest holds: a program cannot make one.
+  `BuildError`'s field is private, held by a `compile_fail` doctest.
+- **Every setter, `build` and every constructor is `const`**, so a `static` holds a format that uses
+  every option (`a_format_and_a_builder_can_be_constants`, `values_are_constants`).
+- **Every public type is `Copy`, `Eq`, `Hash`, `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`**,
+  and each format is `Default`, its `STANDARD` (`each_type_is_plain_data`), and an error has no
+  source (`each_error_is_an_error_without_a_source`).
+- **The library has one dependency, of the family, and allocates nothing but what a write's sink
+  grows by** (`the_crate_depends_on_the_family_alone_and_holds_no_unsafe`): CI builds for
+  `thumbv7m-none-eabi`, and a read, a refusal, a check and a refused write make no allocation, and
+  a write into a sink with room none
+  (`a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone`,
+  `tests/allocations.rs`).
 - **The suite's reader refuses what the contract says it must fail**: an option it does not know and
   an unknown member of an answer (`a_case_of_an_option_not_known_fails`,
   `an_unknown_member_of_an_answer_fails`).

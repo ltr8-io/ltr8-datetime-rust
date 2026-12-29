@@ -30,7 +30,7 @@ pub enum Asked {
     LoneSurrogates,
     /// A value to write, by its fields.
     Value(Map<String, Value>),
-    /// Nothing but to make the parser.
+    /// Nothing but to make the format.
     Options,
 }
 
@@ -261,7 +261,10 @@ fn capabilities(contract: &str) -> BTreeMap<String, usize> {
     for line in lines.take_while(|line| !line.starts_with("## ")) {
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
         let name = cells.get(1).and_then(|cell| cell.strip_prefix('`'));
-        let count = cells.get(2).and_then(|cell| cell.parse().ok());
+        // A count of thousands is written with a comma: `1,451`.
+        let count = cells
+            .get(2)
+            .and_then(|cell| cell.replace(',', "").parse().ok());
         if let (Some(name), Some(count)) = (name.and_then(|n| n.strip_suffix('`')), count) {
             found.insert(name.to_owned(), count);
         }
