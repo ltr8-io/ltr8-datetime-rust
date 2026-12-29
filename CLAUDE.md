@@ -49,7 +49,6 @@ cargo test --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 cargo build --locked --target thumbv7m-none-eabi    # a target with no standard library
 ./scripts/test-lowest.sh    # the tests, on the oldest serde_json that Cargo.toml admits
-./scripts/test-planted.sh   # the suite's reader fails on wrong answers planted in a copy
 ```
 
 CI runs the job on Rust 1.85, the oldest `Cargo.toml` admits, and on the newest released. A
@@ -61,11 +60,25 @@ debug build.
 The suite is pinned by its commit in `scripts/fetch-references.sh`, and moving it is a change like
 any other. **A suite that is not fetched fails the tests**, and is never skipped.
 `LTR8_HUB_DATETIME` names another checkout of the hub, so that the port is tested on a change to the
-suite before the pin moves. `scripts/test-planted.sh` copies the suite with wrong answers in it
-three times, and fails unless the reader fails and names each one: the hub's four
-(`conformance/tools/ltr8cases.py plant`), one wrong answer of each member the reader compares, in
-each field of each value (`scripts/plant-answers.py`), and a fault of layout in two files. The
-reader's own tests are in `tests/hub/main.rs`.
+suite before the pin moves; a checkout at another commit than the pin, or changed from its commit,
+is a fault and skips nothing.
+
+The suite's reader is `tests/reader/`, the reader of case format version 3 that every Rust port
+shares: its files are the same bytes in each, name no library, and are copied, never edited here
+alone. `tests/hub/adapter.rs` is this port's adapter, the one file of the reader that names the
+library, and `tests/hub/counts.rs` the figures of a run at the pin, which the run holds exactly;
+`LTR8_WRITE_COUNTS=<file> cargo test --test hub` writes them after a change. The test `hub` has a
+runner of its own, which runs every test or none: a filter, `--skip`, `--exact` and `--ignored` fail
+the run. So `cargo test <filter>` fails, at the target `hub`, whatever the filter matches elsewhere;
+a filter is given to one target, as `cargo test --lib <filter>` or `cargo test --test <name>
+<filter>`, and `--shuffle` is taken. Its tests plant wrong answers in the port's answers, in the
+README and, through the hub's own tool (`conformance/tools/ltr8cases.py plant`), in a copy of the
+suite, and fail unless the reader fails; and each hold of the reader, turned off by its name, is
+proved by a plant that passes only then (`each_hold_turned_off_lets_a_plant_pass`). The hub's tool
+runs on the Python that `LTR8_HUB_TOOLS_PYTHON` names, or `python3`, which must be 3.13 or later; an
+older one fails the tests that ask it. A copy is made under the temporary directory, which `TMPDIR`
+names. The tests build at `opt-level = 1`, by `[profile.test]` in `Cargo.toml`, which changes no
+build that a dependent of the crate makes; the test `hub` takes about 20 seconds on two threads.
 **Time is measured, and one test alone holds a clock** (a text of 1 GiB is refused in under 5 ms).
 `cargo build --release --example measure`, then `measure <what>`; the names are in the example. The
 README's figures are from it, and the dearest text is the duration of 512 octets led by zeros. Run
@@ -143,27 +156,27 @@ major version is the project's, released in every port together under the hub's
 
 Each is easy to break silently; the test that holds it is named.
 
-- **Every case of the hub's suite runs and passes, but the 27 of `lone_surrogates`, the 14 of the
-  writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`, and the 15 of `FRACTION`**, which the port
+- **Every case of the hub's suite runs and passes, but the 27 of `lone_surrogates`, the 19 of the
+  writer's `YEAR`, `MAGNITUDE` and `MONTHS_RANGE`, and the 17 of `FRACTION`**, which the port
   declares it lacks: no `str` of Rust's holds a lone surrogate, no value of this library has a year
   past 9999, a duration past its range or a period past it, and a count of seconds is an `i64`,
-  which holds no fraction. The 511 of `octets` are counted, and those of the six formats run, since
-  a read takes bytes that are no UTF-8, and so are the 360 of `max_digits` (`tests/hub`). The
-  counts are asserted by family, by format and in all, and so is the README's table of
-  capabilities. The 10 cases that state an option below 0 run as refusals of the options, since a
-  `u64` cannot hold one (`the_port_answers_every_case`). A count is converted to its date-time
-  where a case states one (`date_time_asks`), and a value past the widest bounds is written by
-  `i64`'s `Display` and refused by the format of the widest bounds (`judge_value_written`). Each
-  case is asked of every read of its format, which are held to agree, and of every write: an
-  accepted value is written by value and by parts into a `String` and a `Vec<u8>`, read back, and
-  its text written as given; a refused text's write as given is refused with the read's error; and
-  a refusal of an option is the write's refusal of the value too (`judge`, `Fmt::ask`,
-  `Fmt::write`). A case of an option that the reader does not know fails
-  (`a_case_of_an_option_not_known_fails`), a wrong answer is found (`a_wrong_answer_fails`,
-  `scripts/test-planted.sh`), an index past the end of its text is a fault of the suite
-  (`an_index_past_the_end_of_its_text_is_a_fault`), a suite not fetched fails
-  (`a_suite_that_is_not_fetched_fails`), and one of another version is refused by name
-  (`a_suite_of_another_version_is_refused_by_name`).
+  which holds no fraction. Each skipped case is counted once, under the first declaration that
+  marks it. The 511 of `octets` run, since a read takes bytes that are no UTF-8, and so do the
+  1,481 of `epoch_seconds` and the 368 of `max_digits`. The cases run and skipped, and every
+  question asked, are held exactly to `tests/hub/counts.rs`, and the README's table of capabilities
+  to the cases each marks. The 10 cases that state an option below 0 run as refusals of the
+  options, since a `u64` cannot hold one, and the run lists them under `NOT HELD`
+  (`the_suite_passes`). Each case
+  is asked of every entry point its shape requires, which `tests/hub/adapter.rs` states and
+  `tests/hub/counts.rs` counts exactly: every read of a text, its octets and a range of each, every
+  quiet read and check, every write by value, by parts and by text into a `String` and a
+  `Vec<u8>`, the read back of what is written, and the questions of the README's own sections.
+  A wrong answer of each entry point, a figure of a refusal, a write, a question left unasked and
+  each plant of the hub's tool are found (`tests/reader/hub_tests.rs`), and so is each hold of the
+  reader turned off (`each_hold_turned_off_lets_a_plant_pass`). Each read by a value function
+  states that it hands its function the value alone, and the public functions of each value type
+  are stated in the adapter, asked or unasked, and held to the source both ways; the three left
+  unasked, `cmp_utc`, `cmp_instant` and `epoch_nanoseconds`, are held by `tests/value.rs`.
 - **The length is judged first, in code points**, and from the length of the text in octets alone
   where that settles it: a text of more than four times the maximum, or of fewer octets than the
   least, is refused unread, and one between is counted
@@ -272,6 +285,7 @@ Each is easy to break silently; the test that holds it is named.
   a write into a sink with room none
   (`a_read_a_refusal_and_a_check_allocate_nothing_and_a_write_its_sink_alone`,
   `tests/allocations.rs`).
-- **The suite's reader refuses what the contract says it must fail**: an option it does not know and
-  an unknown member of an answer (`a_case_of_an_option_not_known_fails`,
-  `an_unknown_member_of_an_answer_fails`).
+- **The suite's reader refuses what the contract says it must fail**: an option it does not know,
+  an unknown member of a case, a README whose tables part from the adapter's listing, and a
+  checkout at another commit than the pin, each a fault of the run and never a skip
+  (`tests/reader/`).
