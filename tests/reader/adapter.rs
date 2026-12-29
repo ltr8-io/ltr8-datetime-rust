@@ -384,6 +384,9 @@ pub struct ReadEntry<F, V> {
     pub form: bool,
     /// The full name of the type whose member it is, where not the format's.
     pub member_of: Option<&'static str>,
+    /// Whether `member_of` is a type of the host's own, as `str`, which answers the format where
+    /// the crate exports nothing.
+    pub host: bool,
     pub call: ReadCall<F, V>,
 }
 
@@ -463,6 +466,7 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             handed: None,
             form: false,
             member_of: None,
+            host: false,
             call,
         }
     }
@@ -775,6 +779,15 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
     /// holds it there.
     pub fn member_of(mut self, type_name: &'static str) -> Self {
         self.member_of = Some(type_name);
+        self
+    }
+
+    /// It is a member of a type of the host's own, by the type's full name (`str`), where the
+    /// host answers the format exactly and the crate exports nothing: the run lists it under
+    /// `NOT HELD`, and a type of the crate stated so is a fault.
+    pub fn of_host(mut self, type_name: &'static str) -> Self {
+        self.member_of = Some(type_name);
+        self.host = true;
         self
     }
 

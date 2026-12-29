@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::adapter::{Adapter, Counts, Section};
+use super::judge::HELD_BY_TEST;
 use super::leak::NOTES;
 use super::suite::{ANSWERS, Case, Hub, marks, skipped_by};
 
@@ -132,15 +133,25 @@ fn judged_strictly(hub: &Hub, case: &Case) -> Option<Vec<String>> {
     // A case the port could not be asked, as of a value its types cannot make, is no answer.
     // The value's own writer, not asked of a value case, leaves the case's other asks.
     let unasked = hub.tally.borrow().case.keys().any(|name| {
-        ["held by no value: ", "held by no format: ", "declined by "]
-            .iter()
-            .any(|w| name.contains(w))
+        [
+            "held by no value: ",
+            "held by no format: ",
+            "declined by ",
+            HELD_BY_TEST,
+        ]
+        .iter()
+        .any(|w| name.contains(w))
             && !name.ends_with(super::judge::OF_VALUE)
+            && !name.ends_with(super::judge::OF_REFUSAL)
     });
-    // A case of which the reader asks nothing, as one another declaration skips as well, and one
-    // the port cannot be asked, as of a value its types cannot make, are not counted for the
-    // declaration.
-    let counted = !unasked && !hub.tally.borrow().case.is_empty();
+    // A case of which the reader asks nothing, as one another declaration skips as well, one
+    // the port cannot be asked, as of a value its types cannot make, and one of a format the port
+    // has no entry of, are not counted for the declaration.
+    let entry = hub
+        .adapter
+        .format(&case.format)
+        .is_some_and(|f| f.has_entry());
+    let counted = !unasked && entry && !hub.tally.borrow().case.is_empty();
     hub.strict.set(false);
     *hub.tally.borrow_mut() = tally;
     *hub.consulted.borrow_mut() = consulted;
@@ -155,6 +166,8 @@ pub struct Line {
     pub cases: u64,
     pub run: u64,
     pub passed: u64,
+    /// The cases run that ask the port nothing, each by a cause the adapter states.
+    pub apart: u64,
     pub failed: BTreeMap<String, Vec<String>>,
     pub differences: u64,
     pub skipped: BTreeMap<String, u64>,
@@ -179,13 +192,14 @@ impl Line {
                 .join(", ")
         };
         let mut lines = vec![format!(
-            "the suite of {}: {} files, {} cases, {} run, {} passed, {} failed, {} listed as \
-             differences; skipped: {skipped}; {} faults",
+            "the suite of {}: {} files, {} cases, {} run, {} passed, {} asked nothing by a stated \
+             cause, {} failed, {} listed as differences; skipped: {skipped}; {} faults",
             self.commit,
             self.files,
             self.cases,
             self.run,
             self.passed,
+            self.apart,
             self.failed.len(),
             self.differences,
             self.faults.len()
@@ -322,13 +336,34 @@ pub fn run_some(hub: &Hub, places: &[usize]) -> Line {
         }
         line.run += 1;
         let differs = judged(hub, case);
-        if differs.is_empty() {
-            line.passed += 1;
-        } else {
-            line.failed.insert(case.id.clone(), differs);
-        }
+        count_case(hub, case, differs, &mut line);
     }
     line
+}
+
+/// A case judged, counted in the line: passed, failed, or apart. A case that asks the port
+/// nothing passes not: it is counted apart where the adapter states the cause, and fails where
+/// it states none.
+fn count_case(hub: &Hub, case: &Case, mut differs: Vec<String>, line: &mut Line) {
+    let apart = differs.is_empty() && !asked_the_port(hub, case);
+    let caused = hub
+        .tally
+        .borrow()
+        .case
+        .keys()
+        .any(|k| CAUSES.iter().any(|c| k.contains(c)));
+    if apart && !caused {
+        differs.push(
+            "nothing of the port is asked of the case, and the adapter states no cause".to_string(),
+        );
+    }
+    if apart && caused {
+        line.apart += 1;
+    } else if differs.is_empty() {
+        line.passed += 1;
+    } else {
+        line.failed.insert(case.id.clone(), differs);
+    }
 }
 
 /// A run, and the cases that ask each question of the tally.
@@ -348,6 +383,8 @@ pub fn run_asking(hub: &Hub, whole: bool) -> (Line, BTreeMap<String, Vec<usize>>
     hub.tally.borrow_mut().run.clear();
     // Of each capability declared: the cases it marks, and those the port answers as stated.
     let mut declared: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    // Of each format of no entry, the cases of it that run, which nothing is asked of.
+    let mut no_entry: BTreeMap<String, u64> = BTreeMap::new();
     for family in &hub.families {
         line.faults.extend(
             family
@@ -371,6 +408,13 @@ pub fn run_asking(hub: &Hub, whole: bool) -> (Line, BTreeMap<String, Vec<usize>>
                 continue;
             }
             line.run += 1;
+            if hub
+                .adapter
+                .format(&case.format)
+                .is_some_and(|f| !f.has_entry())
+            {
+                *no_entry.entry(case.format.clone()).or_default() += 1;
+            }
             let differs = judged(hub, case);
             for name in hub.tally.borrow().case.keys() {
                 if !run_alone(name) {
@@ -392,14 +436,16 @@ pub fn run_asking(hub: &Hub, whole: bool) -> (Line, BTreeMap<String, Vec<usize>>
             if adapter.differences.iter().any(|d| d.id == case.id) {
                 line.differences += 1;
             }
-            if differs.is_empty() {
-                line.passed += 1;
-            } else {
-                line.failed.insert(case.id.clone(), differs);
-            }
+            count_case(hub, case, differs, &mut line);
         }
     }
     line.asked = hub.tally.borrow().run.clone();
+    for (format, run) in &no_entry {
+        line.faults.push(format!(
+            "the format {format} states no read, write or write of a text, and {run} of its cases \
+             run, which nothing is asked of"
+        ));
+    }
     if hub.on("a declaration is held both ways") {
         for (capability, (marked, answered)) in &declared {
             if marked == answered && *marked > 0 {
@@ -450,7 +496,45 @@ pub fn section_faults(adapter: &Adapter, line: &Line) -> Vec<String> {
 /// Where a run's figures are not the adapter's: the cases run, those each declaration skips, and
 /// each question asked, exactly.
 /// The words of a question the adapter's statements leave unasked.
-pub const LEFT_OUT: [&str; 3] = ["held by no value: ", "held by no format: ", "declined by "];
+pub const LEFT_OUT: [&str; 4] = [
+    "held by no value: ",
+    "held by no format: ",
+    "declined by ",
+    HELD_BY_TEST,
+];
+
+/// The causes a case run is asked nothing of the port by, each stated by the adapter: no value
+/// or no format of the host holds it, or a test of the port holds its values declined.
+pub const CAUSES: [&str; 3] = ["held by no value: ", "held by no format: ", HELD_BY_TEST];
+
+/// Whether the case just judged asked the port anything: an entry of its format, or the making
+/// of options the case refuses. A case of a cause the adapter states asks nothing of the port.
+fn asked_the_port(hub: &Hub, case: &Case) -> bool {
+    let Some(format) = hub.adapter.format(&case.format) else {
+        return true;
+    };
+    if hub
+        .tally
+        .borrow()
+        .case
+        .keys()
+        .any(|k| CAUSES.iter().any(|c| k.contains(c)))
+    {
+        return false;
+    }
+    let names = format.entry_names();
+    let prefix = format!("{}: ", case.format);
+    hub.tally.borrow().case.keys().any(|k| {
+        let Some(rest) = k.strip_prefix(&prefix) else {
+            return false;
+        };
+        (case.options_refused() && rest == "make")
+            || names.iter().any(|n| {
+                rest.strip_prefix(n)
+                    .is_some_and(|r| r.is_empty() || r.starts_with('('))
+            })
+    })
+}
 
 /// The causes of what is left out whose figure is larger in `now` than in `was`, or new.
 pub fn grown(was: &Counts, now: &Line) -> Vec<String> {

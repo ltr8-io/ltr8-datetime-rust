@@ -366,6 +366,9 @@ pub struct Surface {
     pub members: BTreeMap<String, BTreeSet<String>>,
     /// The names the crate's root exports.
     pub exports: BTreeSet<String>,
+    /// The public functions outside any type, each by its name and by each form of a text its
+    /// parameters take, as `letters(&str)`.
+    pub functions: BTreeSet<String>,
     /// Each type whose `Debug` is derived, and each whose is written by hand.
     pub derived: BTreeSet<String>,
     pub by_hand: BTreeSet<String>,
@@ -560,6 +563,7 @@ pub fn surface(roots: &[&str]) -> Surface {
             let blanked = " ".repeat(end + 1 - start);
             outside.replace_range(*start..=*end, &blanked);
         }
+        out.functions.extend(items_of(&outside).0);
         for (target, items, invoked) in impls_of(&outside) {
             let mut all = items;
             all.extend(expand(&macros, &invoked, &mut BTreeSet::new()));
@@ -851,6 +855,15 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                 held.0.extend(entries);
                 held.1.extend(unasked.iter().map(|(n, _)| *n));
             }
+            for (other, name) in f.host_entries() {
+                if other.starts_with(&crate_root) {
+                    faults.push(format!(
+                        "the format {} states {name} of {other} the host's, which is a type of \
+                         the crate",
+                        f.name()
+                    ));
+                }
+            }
             for (other, name) in f.members_of_others() {
                 if !other.starts_with(&crate_root) {
                     faults.push(format!(
@@ -925,6 +938,19 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                             "the adapter asks {name} of {}, which the crate does not export",
                             f.name()
                         ));
+                    }
+                }
+                // Each read's form is one its function's parameters take.
+                if f.receiver().is_none() {
+                    for name in f.read_forms() {
+                        let bare = name.split('(').next().unwrap_or("");
+                        if surface.exports.contains(bare) && !surface.functions.contains(&name) {
+                            faults.push(format!(
+                                "the adapter asks {name} of {}, a form of the text the \
+                                 function's parameters do not take",
+                                f.name()
+                            ));
+                        }
                     }
                 }
             }
