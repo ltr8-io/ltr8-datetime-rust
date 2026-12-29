@@ -1,6 +1,8 @@
 //! A made-up library of no formats, for the reader's own tests: functions alone, each a question
 //! of a text or of octets, as a port of a library of functions is. Its refusals are those of a
-//! library of the family, and one of them counts its index in UTF-16 units.
+//! library of the family, and one of them counts its index in UTF-16 units. One reason's name
+//! holds digits, one refusal carries a figure of the value, one function hands a value function
+//! the text it read, one writes a text, and one answers a type of its own with public methods.
 
 use std::error::Error;
 use std::fmt;
@@ -15,6 +17,10 @@ pub enum Reason {
     Truncated,
     /// A digit, where the text is to hold none.
     Digit,
+    /// A character that is no ASCII digit, where an octet's digits are.
+    NotDigit,
+    /// Digits of a number above 255, where an octet's are.
+    Above255,
 }
 
 /// A refusal: a reason and an index, and nothing of the text.
@@ -24,6 +30,9 @@ pub enum TextError {
     /// The text is not of the form asked, at `index`: an octet's of octets, and a UTF-16 unit's
     /// of a text.
     Syntax { reason: Reason, index: usize },
+    /// A digit, where the text is to hold none, at `index`, a UTF-16 unit's: `digit` is its
+    /// value, from 0 to 9, a figure of the value read.
+    Digit { index: usize, digit: u8 },
 }
 
 impl fmt::Display for TextError {
@@ -31,6 +40,9 @@ impl fmt::Display for TextError {
         match self {
             TextError::Syntax { reason, index } => {
                 write!(f, "the text is refused for {reason:?} at {index}")
+            }
+            TextError::Digit { index, digit } => {
+                write!(f, "the text holds the digit {digit} at {index}")
             }
         }
     }
@@ -65,12 +77,67 @@ pub fn digit_free(text: &str) -> Result<&str, TextError> {
     let mut units = 0;
     for c in text.chars() {
         if c.is_ascii_digit() {
-            return Err(TextError::Syntax {
-                reason: Reason::Digit,
+            return Err(TextError::Digit {
                 index: units,
+                digit: c as u8 - b'0',
             });
         }
         units += c.len_utf16();
     }
     Ok(text)
+}
+
+/// The text written to `out`, where it holds no ASCII digit; or refused as `digit_free` refuses
+/// it, with nothing written.
+pub fn write_digit_free(text: &str, out: &mut String) -> Result<(), TextError> {
+    out.push_str(digit_free(text)?);
+    Ok(())
+}
+
+/// How many ASCII letters a text holds, as `make` makes it of the text read and the count.
+pub fn letters_with<R>(text: &str, make: impl FnOnce(&str, u64) -> R) -> R {
+    make(text, letters(text))
+}
+
+/// An octet's value, from 0 to 255, read from its decimal digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Octet(u8);
+
+impl Octet {
+    /// The octet's value.
+    pub fn value(self) -> u8 {
+        self.0
+    }
+
+    /// Whether the octet is 0.
+    pub fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// The octet a text's decimal digits give; refused at the first character that is no digit, or
+/// at 0 where the digits give more than 255.
+pub fn octet(text: &str) -> Result<Octet, TextError> {
+    let mut value: u32 = 0;
+    for (index, c) in text.char_indices() {
+        let Some(digit) = c.to_digit(10) else {
+            return Err(TextError::Syntax {
+                reason: Reason::NotDigit,
+                index,
+            });
+        };
+        value = (value * 10 + digit).min(1000);
+    }
+    if text.is_empty() {
+        return Err(TextError::Syntax {
+            reason: Reason::NotDigit,
+            index: 0,
+        });
+    }
+    u8::try_from(value)
+        .map(Octet)
+        .map_err(|_| TextError::Syntax {
+            reason: Reason::Above255,
+            index: 0,
+        })
 }

@@ -8,15 +8,21 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::adapter::{Adapter, Answer, Counts, Difference, Kind, Port, Section, TOKEN};
+use super::adapter::{Adapter, Answer, Counts, Difference, Kind, Port, Section, TOKEN, Unit};
+use super::made_up::{self, MadeUpHub};
 use super::readme::{BEGIN, END};
-use super::run::{self, ALONE, Line};
+use super::run::{self, Line};
 use super::runner::{Run, Test};
 use super::suite::{Hub, Plant, Reach, hub_root, hub_root_of, open_hub, open_hub_at, skipped_by};
 use super::tool::{self, TempDir, copy_dir, copy_suite, git};
 
 /// Every test of the hub, by its name.
-pub const TESTS: [Test; 17] = [
+pub const TESTS: [Test; 18] = [
+    // The longest first, so that the others run beside it.
+    hub(
+        "each_hold_turned_off_lets_a_plant_pass",
+        super::mutants::each_hold_turned_off_lets_a_plant_pass,
+    ),
     hub("the_suite_passes", the_suite_passes),
     hub("the_line_states_every_figure", the_line_states_every_figure),
     hub(
@@ -34,6 +40,10 @@ pub const TESTS: [Test; 17] = [
     hub(
         "each_plant_of_the_hub_s_tool_fails",
         each_plant_of_the_hub_s_tool_fails,
+    ),
+    hub(
+        "the_hub_s_tool_planting_nothing_is_no_plant",
+        the_hub_s_tool_planting_nothing_is_no_plant,
     ),
     hub(
         "each_table_of_the_readme_is_held_both_ways",
@@ -72,10 +82,6 @@ pub const TESTS: [Test; 17] = [
         "a_difference_where_the_port_answers_as_the_hub_fails",
         a_difference_where_the_port_answers_as_the_hub_fails,
     ),
-    hub(
-        "each_hold_turned_off_lets_a_plant_pass",
-        super::mutants::each_hold_turned_off_lets_a_plant_pass,
-    ),
 ];
 
 const fn hub(name: &'static str, run: fn(fn() -> Adapter)) -> Test {
@@ -90,7 +96,7 @@ const fn hub(name: &'static str, run: fn(fn() -> Adapter)) -> Test {
 pub fn the_suite_passes(make: fn() -> Adapter) {
     let adapter = &make();
     let hub = open_hub(adapter);
-    let line = run::run(&hub, true);
+    let line = run::judged_once(&hub).line.clone();
     println!("{}", line.text());
     if let Some(path) = std::env::var_os("LTR8_WRITE_COUNTS") {
         fs::write(path, line.counts_text()).expect("the counts are written");
@@ -105,7 +111,7 @@ pub fn the_suite_passes(make: fn() -> Adapter) {
 pub fn the_line_states_every_figure(make: fn() -> Adapter) {
     let adapter = &make();
     let hub = open_hub(adapter);
-    let line = run::run(&hub, true);
+    let line = run::judged_once(&hub).line.clone();
     let text = line.text();
     let first = text.lines().next().unwrap_or_default();
     let mut wanted = vec![
@@ -171,23 +177,36 @@ pub fn a_checkout_at_another_commit_or_none_is_a_fault(make: fn() -> Adapter) {
     let root = hub_root(adapter);
     let copy = copy_suite(&root, "no-commit");
     let hub = open_hub_at(adapter, &copy.path, Plant::default(), None);
-    let faults = faults_of(&hub);
     assert!(
-        faults.iter().any(|f| f.contains("is at no commit of git")),
-        "a copy at no commit gave {faults:?}"
+        hub.faults
+            .iter()
+            .any(|f| f.contains("is at no commit of git")),
+        "a copy at no commit gave {:?}",
+        hub.faults
     );
     git(&copy.path, &["init", "-q"]).expect("a repository");
     git(&copy.path, &["add", "-A"]).expect("the files added");
     git(&copy.path, &["commit", "-q", "-m", "another"]).expect("a commit");
     let hub = open_hub_at(adapter, &copy.path, Plant::default(), None);
-    let faults = faults_of(&hub);
     assert!(
-        faults.iter().any(|f| f.contains(", and the pin is ")),
-        "a checkout at another commit gave {faults:?}"
+        hub.faults.iter().any(|f| f.contains(", and the pin is ")),
+        "a checkout at another commit gave {:?}",
+        hub.faults
     );
-    let line = run::run(&hub, true);
+    // The fault is the run's, and skips nothing: every case no declaration skips is judged, of
+    // the first family, which fails for the fault the line carries.
+    let judged = hub
+        .cases()
+        .filter(|c| skipped_by(&hub, c).is_none())
+        .count() as u64;
+    assert_eq!(judged, adapter.counts.run, "the run skipped its cases");
+    let first = hub
+        .cases()
+        .position(|c| skipped_by(&hub, c).is_none())
+        .expect("a case judged");
+    let line = run::run_some(&hub, &[first]);
     assert!(
-        !line.ok() && line.run > 0,
+        !line.ok() && line.run == 1,
         "the run skipped its cases: {}",
         line.text()
     );
@@ -215,6 +234,51 @@ pub fn a_checkout_changed_from_its_commit_is_a_fault(make: fn() -> Adapter) {
             .iter()
             .any(|f| f.contains("differs from its commit")),
         "a changed checkout gave {:?}",
+        hub.faults
+    );
+    // A change git is told to take as unchanged, which `git status` does not show.
+    let hidden = TempDir::new("hidden");
+    copy_dir(&root, &hidden.path);
+    let readme = hidden.path.join("conformance/cases/README.md");
+    let mut text = fs::read_to_string(&readme).expect("the README");
+    text.push('\n');
+    fs::write(&readme, text).expect("the README written");
+    git(
+        &hidden.path,
+        &[
+            "update-index",
+            "--assume-unchanged",
+            "conformance/cases/README.md",
+        ],
+    )
+    .expect("the change hidden");
+    let shown = git(
+        &hidden.path,
+        &["status", "--porcelain", "--", "conformance"],
+    )
+    .unwrap_or_default();
+    assert!(
+        shown.trim().is_empty(),
+        "git shows the hidden change: {shown}"
+    );
+    let hub = open_hub_at(adapter, &hidden.path, Plant::default(), None);
+    assert!(
+        hub.faults
+            .iter()
+            .any(|f| f.contains("differs from its commit")),
+        "a change hidden from git status gave {:?}",
+        hub.faults
+    );
+    // A file added to the suite.
+    let added = TempDir::new("added");
+    copy_dir(&root, &added.path);
+    fs::write(added.path.join("conformance/cases/planted.json"), "{}\n").expect("a file added");
+    let hub = open_hub_at(adapter, &added.path, Plant::default(), None);
+    assert!(
+        hub.faults
+            .iter()
+            .any(|f| f.contains("differs from its commit")),
+        "a file added gave {:?}",
         hub.faults
     );
 }
@@ -258,13 +322,20 @@ fn named_by(note: &str, files: &BTreeSet<String>) -> (Option<String>, Option<Str
     (file, Some(id))
 }
 
-/// Each plant of the hub's tool, of each of its three kinds, alone in a copy of the suite that
-/// carries the pin, fails the run: a fault, or the case it changed failed. A plant of a case the
-/// port skips proves nothing, and is reported as not proved.
-pub fn each_plant_of_the_hub_s_tool_fails(make: fn() -> Adapter) {
-    let adapter = &make();
-    let root = hub_root(adapter);
-    let original = open_hub(adapter);
+/// What the hub's tool planted in a suite, each run through the reader: the plants a run failed,
+/// those of a case the port skips, those the reader passed, and the tool's notes that it planted
+/// nothing of a kind.
+pub struct ToolPlants {
+    pub held: usize,
+    pub unproved: Vec<String>,
+    pub failed: Vec<String>,
+    pub none: Vec<String>,
+}
+
+/// Each plant the hub's tool makes in the suite at `root`, run through the reader by `adapter`.
+pub fn tool_plants(adapter: &Adapter, root: &Path) -> ToolPlants {
+    let root = root.to_path_buf();
+    let original = open_hub_at(adapter, &root, Plant::default(), None);
     let cases = root.join("conformance/cases");
     let files: BTreeSet<String> = fs::read_dir(&cases)
         .expect("the suite")
@@ -273,6 +344,7 @@ pub fn each_plant_of_the_hub_s_tool_fails(make: fn() -> Adapter) {
         .collect();
     let mut unproved = Vec::new();
     let mut failed = Vec::new();
+    let mut none = Vec::new();
     let mut held = 0;
     for kind in ["answer", "layout", "write"] {
         let planted = TempDir::new(kind);
@@ -283,7 +355,7 @@ pub fn each_plant_of_the_hub_s_tool_fails(make: fn() -> Adapter) {
         for note in notes {
             if note.starts_with("the suite: ") {
                 // The tool's note that it planted nothing of the kind: no plant to fail.
-                println!("the hub's tool, of the kind {kind}: {note}");
+                none.push(format!("{kind}: {note}"));
                 continue;
             }
             let (file, id) = named_by(&note, &files);
@@ -328,9 +400,25 @@ pub fn each_plant_of_the_hub_s_tool_fails(make: fn() -> Adapter) {
             let hub = open_hub_at(adapter, &copy.path, Plant::default(), Some(&root));
             let mut found = hub.faults.clone();
             if found.is_empty() {
-                let line = run::run(&hub, true);
+                // The cases of the planted file first, and the whole run where they pass.
+                let places: Vec<usize> = hub
+                    .families
+                    .iter()
+                    .flat_map(|f| f.cases.iter().map(move |c| (f, c)))
+                    .enumerate()
+                    .filter(|(_, (f, c))| {
+                        f.name == file && id.as_ref().is_none_or(|id| &c.id == id)
+                    })
+                    .map(|(at, _)| at)
+                    .collect();
+                let line = run::run_some(&hub, &places);
                 found.extend(line.faults);
                 found.extend(line.failed.keys().cloned());
+                if found.is_empty() {
+                    let line = run::run(&hub, true);
+                    found.extend(line.faults);
+                    found.extend(line.failed.keys().cloned());
+                }
             }
             if found.is_empty() {
                 failed.push(format!("{kind}: {note}: the run passed"));
@@ -339,14 +427,56 @@ pub fn each_plant_of_the_hub_s_tool_fails(make: fn() -> Adapter) {
             }
         }
     }
-    for note in &unproved {
+    ToolPlants {
+        held,
+        unproved,
+        failed,
+        none,
+    }
+}
+
+/// Each plant of the hub's tool, of each of its three kinds, alone in a copy of the suite that
+/// carries the pin, fails the run: a fault, or the case it changed failed. A plant of a case the
+/// port skips proves nothing, and is reported as not proved.
+pub fn each_plant_of_the_hub_s_tool_fails(make: fn() -> Adapter) {
+    let adapter = &make();
+    let planted = tool_plants(adapter, &hub_root(adapter));
+    for note in &planted.none {
+        println!("the hub's tool planted nothing: {note}");
+    }
+    for note in &planted.unproved {
         println!("not proved: {note}");
     }
     assert!(
-        failed.is_empty(),
-        "plants of the hub's tool the reader passed: {failed:#?}"
+        planted.failed.is_empty(),
+        "plants of the hub's tool the reader passed: {:#?}",
+        planted.failed
     );
-    assert!(held > 0, "no plant of the hub's tool was held");
+    assert!(planted.held > 0, "no plant of the hub's tool was held");
+}
+
+/// The hub's tool, run on a made-up hub of no write, plants faults of answers and of the layout
+/// that the reader fails, and says it plants no write, which is no plant: the tool's note is told
+/// from a plant, and a hub of no write is no fault.
+pub fn the_hub_s_tool_planting_nothing_is_no_plant(make: fn() -> Adapter) {
+    let tool = hub_root(&make()).join("conformance/tools/ltr8cases.py");
+    let hub = MadeUpHub::with_tool(None, Some(&tool));
+    let adapter = made_up::adapter(&hub, Unit::Utf16);
+    let planted = tool_plants(&adapter, &hub.root());
+    assert!(
+        planted.failed.is_empty(),
+        "plants of the hub's tool in the made-up hub the reader passed: {:#?}",
+        planted.failed
+    );
+    assert!(planted.held > 0, "no plant of the made-up hub was held");
+    assert!(
+        planted
+            .none
+            .iter()
+            .any(|n| n.starts_with("write: the suite: ")),
+        "the tool's note of no write was not told from a plant: {:?}",
+        planted.none
+    );
 }
 
 /// A table of the README's lines outside the contract: its section, its rows' line numbers, and
@@ -621,20 +751,7 @@ pub fn each_table_of_the_readme_is_held_both_ways(make: fn() -> Adapter) {
 
 /// Each name the reader tallies, with the cases that ask it, from one run.
 fn asked_by(hub: &Hub) -> BTreeMap<String, Vec<usize>> {
-    let cases: Vec<_> = hub.cases().collect();
-    let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (at, case) in cases.iter().enumerate() {
-        if skipped_by(hub, case).is_some() {
-            continue;
-        }
-        let _ = run::judged(hub, case);
-        for name in hub.tally.borrow().case.keys() {
-            if !run::run_alone(name) {
-                out.entry(name.clone()).or_default().push(at);
-            }
-        }
-    }
-    out
+    run::judged_once(hub).asked.clone()
 }
 
 /// Whether a plant fails one of the cases given, judging them in turn until one does.
@@ -823,6 +940,20 @@ pub fn each_figure_of_a_refusal_planted_wrong_fails(make: fn() -> Adapter) {
                 ..Plant::default()
             },
         ),
+        (
+            "a run of the text in a refusal's words",
+            Plant {
+                leak_run: true,
+                ..Plant::default()
+            },
+        ),
+        (
+            "a ranged read's index counted from the larger text's start",
+            Plant {
+                index_from_buffer: true,
+                ..Plant::default()
+            },
+        ),
     ] {
         hub.plant = plant;
         if !fails_some(&hub, &cases) {
@@ -949,16 +1080,29 @@ pub fn a_refusal_from_a_quiet_read_or_a_check_fails(make: fn() -> Adapter) {
         let (tallied, seen) = (name.clone(), fired.clone());
         hub.plant = Plant {
             answer: Some(Box::new(move |at, answer| {
-                if at == tallied && matches!(answer, Answer::Absent | Answer::Bool(_)) {
-                    *answer = Answer::Refused(Port::planted());
-                    seen.set(true);
+                if at != tallied {
+                    return;
+                }
+                match answer {
+                    Answer::Absent | Answer::Bool(_) => {
+                        *answer = Answer::Refused(Port::planted());
+                        seen.set(true);
+                    }
+                    Answer::Called { answer: quiet, .. } if quiet.is_none() => {
+                        *quiet = Some(Err(Port::planted()));
+                        seen.set(true);
+                    }
+                    _ => {}
                 }
             })),
             ..Plant::default()
         };
         let all: Vec<_> = hub.cases().collect();
+        // The refused cases first, where a quiet read answers nothing.
+        let mut cases = cases.clone();
+        cases.sort_by_key(|at| all[*at].refused.is_none());
         let mut failed = false;
-        for at in cases {
+        for at in &cases {
             failed = !run::judged(&hub, all[*at]).is_empty();
             if fired.get() {
                 break;
@@ -1004,7 +1148,7 @@ pub fn a_ranged_read_past_its_range_fails(make: fn() -> Adapter) {
 pub fn the_figures_of_the_adapter_are_held(make: fn() -> Adapter) {
     let adapter = &make();
     let hub = open_hub(adapter);
-    let line = run::run(&hub, true);
+    let line = run::judged_once(&hub).line.clone();
     assert!(
         run::figure_faults(&adapter.counts, &line).is_empty(),
         "{}",
@@ -1086,7 +1230,7 @@ pub fn the_figures_of_the_adapter_are_held(make: fn() -> Adapter) {
 pub fn the_figures_are_counted_from_the_cases(make: fn() -> Adapter) {
     let adapter = &make();
     let hub = open_hub(adapter);
-    let line = run::run(&hub, true);
+    let line = run::judged_once(&hub).line.clone();
     let asked: BTreeMap<String, u64> = line
         .asked
         .iter()
@@ -1106,7 +1250,6 @@ pub fn the_figures_are_counted_from_the_cases(make: fn() -> Adapter) {
         }
     }
     assert!(differ.is_empty(), "the counts part: {differ:#?}");
-    let _ = ALONE;
 }
 
 /// A case the adapter lists as a difference, where the port answers as the hub does, fails; the

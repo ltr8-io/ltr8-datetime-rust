@@ -74,7 +74,9 @@ own tool (`conformance/tools/ltr8cases.py plant`), in a copy of the suite, and f
 reader fails; and each hold of the reader, turned off by its name, is proved by a plant that passes
 only then (`each_hold_turned_off_lets_a_plant_pass`). The hub's tool runs on the Python that
 `LTR8_HUB_TOOLS_PYTHON` names, or `python3`, which must be 3.13 or later; an older one fails the
-tests that ask it. A copy is made under the temporary directory, which `TMPDIR` names.
+tests that ask it. A copy is made under the temporary directory, which `TMPDIR` names. The tests
+build at `opt-level = 1`, by `[profile.test]` in `Cargo.toml`, which changes no build that a
+dependent of the crate makes; the test `hub` takes about 20 seconds on two threads.
 **Time is measured, and one test alone holds a clock** (a text of 1 GiB is refused in under 5 ms).
 `cargo build --release --example measure`, then `measure <what>`; the names are in the example. The
 README's figures are from it, and the dearest text is the duration of 512 octets led by zeros. Run
@@ -169,7 +171,10 @@ Each is easy to break silently; the test that holds it is named.
   `Vec<u8>`, the read back of what is written, and the questions of the README's own sections.
   A wrong answer of each entry point, a figure of a refusal, a write, a question left unasked and
   each plant of the hub's tool are found (`tests/reader/hub_tests.rs`), and so is each hold of the
-  reader turned off (`each_hold_turned_off_lets_a_plant_pass`).
+  reader turned off (`each_hold_turned_off_lets_a_plant_pass`). Each read by a value function
+  states that it hands its function the value alone, and the public functions of each value type
+  are stated in the adapter, asked or unasked, and held to the source both ways; the three left
+  unasked, `cmp_utc`, `cmp_instant` and `epoch_nanoseconds`, are held by `tests/value.rs`.
 - **The length is judged first, in code points**, and from the length of the text in octets alone
   where that settles it: a text of more than four times the maximum, or of fewer octets than the
   least, is refused unread, and one between is counted

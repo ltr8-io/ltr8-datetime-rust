@@ -116,12 +116,23 @@ pub struct Plant {
     pub leak: bool,
     /// Whether each refusal's message is planted to hold the octets it refused, in hexadecimal.
     pub leak_hex: bool,
+    /// Whether each refusal's message is planted to hold the first three code points of the text
+    /// it refused.
+    pub leak_run: bool,
     /// Whether each refusal's message is planted to hold a figure of the text it refused.
     pub words_of_text: bool,
     /// Whether a format is planted unequal to one rebuilt, and to `STANDARD`.
     pub unequal: bool,
     /// Whether a refusal of options is planted of another crate's type.
     pub foreign_options: bool,
+    /// Whether the index of a ranged read's refusal is planted counted from the larger text's
+    /// start, as a refusal inside another that is not moved by the range's.
+    pub index_from_buffer: bool,
+    /// Whether a value function is planted handed a copy of the text, where the adapter states
+    /// the text given.
+    pub handed_copy: bool,
+    /// Whether every read by a value function is planted stating nothing of what it hands.
+    pub handed_unstated: bool,
 }
 
 /// A ranged read planted to read past its range.
@@ -134,6 +145,45 @@ pub enum Reach {
 impl Plant {
     pub fn on(&self, hold: &str) -> bool {
         !self.off.contains(hold)
+    }
+
+    /// Whether nothing is planted and every hold is on.
+    pub fn is_default(&self) -> bool {
+        let Plant {
+            drop,
+            skip,
+            off,
+            answer,
+            wrote,
+            reach,
+            leak,
+            leak_hex,
+            leak_run,
+            words_of_text,
+            unequal,
+            foreign_options,
+            index_from_buffer,
+            handed_copy,
+            handed_unstated,
+        } = self;
+        drop.is_empty()
+            && skip.is_empty()
+            && off.is_empty()
+            && answer.is_none()
+            && wrote.is_none()
+            && reach.is_none()
+            && ![
+                *leak,
+                *leak_hex,
+                *leak_run,
+                *words_of_text,
+                *unequal,
+                *foreign_options,
+                *index_from_buffer,
+                *handed_copy,
+                *handed_unstated,
+            ]
+            .contains(&true)
     }
 }
 
@@ -249,21 +299,68 @@ pub fn commit_of(root: &Path) -> Result<String, String> {
     Ok(head)
 }
 
-/// Whether the checkout's suite is its commit's: no file of `conformance/` changed or added.
+/// Whether the checkout's suite is its commit's: each file of `conformance/` on the disk hashed
+/// as git hashes it and held to its commit's tree, so that a file git is told to take as unchanged
+/// is held too; none changed, added or removed.
 pub fn clean(root: &Path) -> Result<bool, String> {
-    let done = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
+    let git = |args: &[&str], input: Option<&str>| -> Result<String, String> {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(root).args(args);
+        command.stdin(std::process::Stdio::piped());
+        command.stdout(std::process::Stdio::piped());
+        command.stderr(std::process::Stdio::null());
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("git did not run: {e}"))?;
+        if let Some(input) = input {
+            use std::io::Write as _;
+            let mut stdin = child.stdin.take().ok_or("git took no input")?;
+            stdin
+                .write_all(input.as_bytes())
+                .map_err(|e| format!("git took no input: {e}"))?;
+        }
+        drop(child.stdin.take());
+        let done = child
+            .wait_with_output()
+            .map_err(|e| format!("git did not run: {e}"))?;
+        if !done.status.success() {
+            return Err(format!("git {} failed", args.join(" ")));
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    };
+    let tree: BTreeMap<String, String> =
+        git(&["ls-tree", "-r", "HEAD", "--", "conformance"], None)?
+            .lines()
+            .filter_map(|l| {
+                let (meta, path) = l.split_once('\t')?;
+                Some((path.to_string(), meta.split(' ').nth(2)?.to_string()))
+            })
+            .collect();
+    let added = git(
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
             "--",
             "conformance",
-        ])
-        .output()
-        .map_err(|e| format!("git did not run: {e}"))?;
-    Ok(done.status.success() && done.stdout.is_empty())
+        ],
+        None,
+    )?;
+    if !added.trim().is_empty() {
+        return Ok(false);
+    }
+    let files: Vec<&String> = tree.keys().collect();
+    if files.iter().any(|f| !root.join(f).is_file()) {
+        return Ok(false);
+    }
+    let paths: String = files.iter().flat_map(|f| [f.as_str(), "\n"]).collect();
+    let hashed = git(&["hash-object", "--stdin-paths"], Some(&paths))?;
+    let disk: BTreeMap<String, String> = files
+        .into_iter()
+        .cloned()
+        .zip(hashed.lines().map(str::to_string))
+        .collect();
+    Ok(disk == tree)
 }
 
 /// The hub where `hub_root` finds it, read and held to the adapter's pin.

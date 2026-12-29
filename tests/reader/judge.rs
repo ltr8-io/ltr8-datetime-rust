@@ -9,8 +9,8 @@ use std::fmt::Debug;
 use serde_json::Value;
 
 use super::adapter::{
-    Answer, Gives, Kind, Listing, Made, More, Options, Port, ReadEntry, Refusal, TOKEN, Takes,
-    Target, Unit, WriteEntry, WriteText, Wrote,
+    Answer, Gives, HANDED_TEXT, Handed, Kind, Listing, Made, More, Options, Port, ReadEntry,
+    Refusal, THE_TEXT_GIVEN, TOKEN, Takes, Target, Unit, WriteEntry, WriteText, Wrote,
 };
 use super::forms::{self, Form};
 use super::json::{Json, same_json, shown};
@@ -63,6 +63,10 @@ pub struct Format<F, V> {
     /// The types of the crate its make and its entries reach beside its own and its value's, as
     /// its builder's.
     pub reaches: Vec<&'static str>,
+    /// The figures a refusal takes from the value, by the names `Said::figure` gives them, as the
+    /// adapter computes them from the case: held to the refusal's both ways. None where no
+    /// refusal of the format carries one.
+    pub value_figures: Option<fn(&Case) -> BTreeMap<String, Json>>,
 }
 
 impl<F, V> Format<F, V> {
@@ -98,6 +102,7 @@ impl<F, V> Format<F, V> {
             unasked: Vec::new(),
             more: None,
             reaches: Vec::new(),
+            value_figures: None,
         }
     }
 }
@@ -108,6 +113,8 @@ pub trait Asks {
     fn listing(&self) -> &Listing;
     /// The full name of the format's type.
     fn type_name(&self) -> &'static str;
+    /// The full name of the type its reads answer.
+    fn value_type(&self) -> &'static str;
     fn writer_limits(&self) -> &[(&'static str, &'static str)];
     /// Every difference between the port and one case.
     fn judge(&self, hub: &Hub, case: &Case) -> Vec<String>;
@@ -230,7 +237,9 @@ pub fn fits(gives: Gives, answer: &Answer) -> bool {
 }
 
 /// The figures a limit's refusal may carry as its bound: the adapter's statement of the case,
-/// or else the README's one figure, or of a range the end a negative text passes, or the other.
+/// or else the README's one figure. Of a range of two ends the adapter states the end, since no
+/// sign of the text tells it (an exponent's, or a figure of raw bits): where it states none, the
+/// figure is words that say so, which no refusal carries.
 fn limit_figures<F, V>(
     hub: &Hub,
     fmt: &Format<F, V>,
@@ -247,13 +256,12 @@ fn limit_figures<F, V>(
         .iter()
         .find(|r| r.refusal == limit && r.reads.contains(&case.format))?;
     let (low, high) = row.ends?;
-    let negative = match (&case.input, &case.octets) {
-        (Some(text), _) => text.points.first() == Some(&u32::from('-')),
-        (None, Some(octets)) => octets.first() == Some(&b'-'),
-        _ => false,
-    };
-    let end = if low != high && negative { low } else { high };
-    Some(vec![number(end)])
+    if low != high {
+        return Some(vec![Value::String(format!(
+            "the end of {low} to {high} that the adapter's limit_bound states, which it does not"
+        ))]);
+    }
+    Some(vec![number(high)])
 }
 
 fn number(n: i128) -> Json {
@@ -437,10 +445,62 @@ fn planted_words(hub: &Hub, read: &[u8], port: &mut Port) {
             port.display.push_str(&format!("{b:02x}"));
         }
     }
+    if hub.plant.leak_run {
+        let run: String = String::from_utf8_lossy(read).chars().take(3).collect();
+        port.display.push_str(&format!(" ({run})"));
+    }
     if hub.plant.words_of_text {
         let sum: u64 = read.iter().map(|b| u64::from(*b)).sum();
         port.display.push_str(&format!(" #{sum}"));
     }
+}
+
+/// Where a value function was handed otherwise than the adapter states of its read, each a
+/// fault; and each call left with the value's parts alone, to be held to the case's value.
+fn handed_faults(hub: &Hub, handed: Option<Handed>, calls: &mut [Json]) -> Vec<String> {
+    let mut out = Vec::new();
+    if !hub.on("what the value function is handed") {
+        return out;
+    }
+    let handed = handed.filter(|_| !hub.plant.handed_unstated);
+    if hub.plant.handed_copy {
+        for call in calls.iter_mut() {
+            if let Some(text) = call.get_mut(HANDED_TEXT) {
+                *text = Json::from("another text than the one given");
+            }
+        }
+    }
+    let Some(handed) = handed else {
+        out.push(
+            "is a read by a value function whose adapter states not what the function is \
+             handed: the value alone, or the text given as well (Handed)"
+                .to_string(),
+        );
+        return out;
+    };
+    for call in calls.iter_mut() {
+        let text = call.get(HANDED_TEXT).cloned();
+        match (handed, text) {
+            (Handed::ValueAlone, None) => {}
+            (Handed::ValueAlone, Some(_)) => out.push(
+                "handed its value function the text, and the adapter states the value alone"
+                    .to_string(),
+            ),
+            (Handed::Text, Some(text)) => {
+                if text != THE_TEXT_GIVEN {
+                    out.push(format!(
+                        "handed its value function {text}, and not {THE_TEXT_GIVEN}"
+                    ));
+                }
+                *call = call.get("parts").cloned().unwrap_or(Json::Null);
+            }
+            (Handed::Text, None) => out.push(
+                "handed its value function no text, and the adapter states the text given"
+                    .to_string(),
+            ),
+        }
+    }
+    out
 }
 
 /// What differs between the port's refusal and the one the contract asks, or none.
@@ -506,11 +566,15 @@ pub fn refusal_differs(
 /// The hub's spelling of an identifier of `Debug`: `MaxLength` is `max_length` or `MAX_LENGTH`.
 pub fn snake(identifier: &str) -> String {
     let mut out = String::new();
+    let mut last: Option<char> = None;
     for (i, c) in identifier.chars().enumerate() {
-        if c.is_ascii_uppercase() && i > 0 {
+        let digit_after_letter =
+            c.is_ascii_digit() && last.is_some_and(|l| l.is_ascii_alphabetic());
+        if (c.is_ascii_uppercase() && i > 0) || digit_after_letter {
             out.push('_');
         }
         out.push(c.to_ascii_lowercase());
+        last = Some(c);
     }
     out
 }
@@ -799,6 +863,14 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
         let (mut answer, _) = self.call_read(hub, entry, f, form, &tallied);
         if let Answer::Refused(port) = &mut answer {
             planted_words(hub, &form.buffer[form.start..form.end], port);
+            if hub.plant.index_from_buffer && form.ranged {
+                port.said.index = port.said.index.map(|i| i + form.start);
+            }
+        }
+        if let Answer::Called { calls, .. } = &mut answer {
+            for fault in handed_faults(hub, entry.handed, calls) {
+                out.push(format!("{tallied} {fault}"));
+            }
         }
         let text = case.input_str();
         let asked = Asked {
@@ -824,25 +896,28 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
             }
             (Want::Refused(expected), Answer::Refused(port)) => {
                 self.refused_faults(hub, case, &tallied, port, expected, &map, out);
-                let again = |altered: &str| -> Option<Port> {
+                let again = |_: usize, altered: &[u8]| -> Option<Port> {
+                    if entry.takes == Takes::Str && std::str::from_utf8(altered).is_err() {
+                        return None;
+                    }
                     let form = Form {
                         name: form.name.clone(),
                         takes: entry.takes,
-                        buffer: altered.as_bytes().to_vec(),
+                        buffer: altered.to_vec(),
                         start: 0,
                         end: altered.len(),
                         ranged: false,
                     };
                     match self.call_read(hub, entry, f, &form, &tallied).0 {
                         Answer::Refused(mut port) => {
-                            planted_words(hub, altered.as_bytes(), &mut port);
+                            planted_words(hub, altered, &mut port);
                             Some(port)
                         }
                         _ => None,
                     }
                 };
                 let source = Source::of_read(case, form);
-                for fault in leak::leak_faults(hub, case, port, &source, Some(&again)) {
+                for fault in leak::leak_faults(hub, case, port, &source, &again) {
                     out.push(said(fault));
                 }
             }
@@ -945,17 +1020,36 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
         }
     }
 
+    /// Where the figures a refusal takes from the value are not those the adapter computes from
+    /// the case.
+    fn value_figure_fault(&self, hub: &Hub, case: &Case, port: &Port) -> Option<String> {
+        if !hub.on("the figures of the value") {
+            return None;
+        }
+        let want = self.value_figures.map(|f| f(case)).unwrap_or_default();
+        (port.said.figures != want).then(|| {
+            format!(
+                "carries the figures {:?} of the value, and the adapter computes {:?} from the \
+                 case",
+                port.said.figures, want
+            )
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn refused_faults(
         &self,
         hub: &Hub,
-        _case: &Case,
+        case: &Case,
         tallied: &str,
         port: &Port,
         expected: &Expected,
         map: &dyn Fn(usize) -> Result<usize, String>,
         out: &mut Vec<String>,
     ) {
+        if let Some(fault) = self.value_figure_fault(hub, case, port) {
+            out.push(format!("{tallied} {fault}"));
+        }
         if let Some(differs) = refusal_differs(hub, port, expected, map) {
             out.push(format!(
                 "{tallied} refused with {}: {differs}, expected {}",
@@ -1022,10 +1116,33 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
                         out.push(format!("{tallied} was declined, and its parts were made"));
                         continue;
                     };
+                    let strings = |value: &Json| {
+                        let mut texts = Vec::new();
+                        leak::strings_of(value, &mut texts);
+                        texts.concat().into_bytes()
+                    };
+                    if let (Err(port), Some(given)) = (&mut wrote.answer, &case.value) {
+                        planted_words(hub, &strings(given), port);
+                    }
                     if let Some(plant) = &hub.plant.wrote {
                         plant(&tallied, &mut wrote);
                     }
-                    self.judge_wrote(hub, case, &tallied, &wrote, want, out);
+                    let again = |k: usize, altered: &[u8]| -> Option<Port> {
+                        let given = case.value.as_ref()?;
+                        let altered =
+                            leak::with_string(given, k, std::str::from_utf8(altered).ok()?);
+                        let value = (self.value)(&altered).ok()?;
+                        let wrote =
+                            write_into(hub, octets, room, |into| (entry.call)(f, &value, into))?;
+                        match wrote.answer {
+                            Err(mut port) => {
+                                planted_words(hub, &strings(&altered), &mut port);
+                                Some(port)
+                            }
+                            Ok(()) => None,
+                        }
+                    };
+                    self.judge_wrote(hub, case, &tallied, &wrote, want, &again, out);
                     answers.push((sink, wrote));
                 }
                 if hub.on("the sinks answer alike") {
@@ -1058,6 +1175,7 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn judge_wrote(
         &self,
         hub: &Hub,
@@ -1065,6 +1183,7 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
         tallied: &str,
         wrote: &Wrote,
         want: &Writes,
+        again: &dyn Fn(usize, &[u8]) -> Option<Port>,
         out: &mut Vec<String>,
     ) {
         let kept = wrote.after.starts_with(&wrote.before);
@@ -1118,8 +1237,11 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
                 for fault in port_faults(hub, &self.refusals, self.name, port) {
                     out.push(format!("{tallied}: {fault}"));
                 }
+                if let Some(fault) = self.value_figure_fault(hub, case, port) {
+                    out.push(format!("{tallied} {fault}"));
+                }
                 let source = Source::of_write(case);
-                for fault in leak::leak_faults(hub, case, port, &source, None) {
+                for fault in leak::leak_faults(hub, case, port, &source, again) {
                     out.push(format!("{tallied} {fault}"));
                 }
             }
@@ -1157,24 +1279,44 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Format<F, V> {
                     else {
                         continue;
                     };
+                    if let Err(port) = &mut wrote.answer {
+                        planted_words(hub, text.as_bytes(), port);
+                    }
                     if let Some(plant) = &hub.plant.wrote {
                         plant(&tallied, &mut wrote);
                     }
+                    let again = |_: usize, altered: &[u8]| -> Option<Port> {
+                        let altered = std::str::from_utf8(altered).ok()?;
+                        let wrote = write_into(hub, octets, room, |into| {
+                            Some((entry.call)(f, altered, into))
+                        })?;
+                        match wrote.answer {
+                            Err(mut port) => {
+                                planted_words(hub, altered.as_bytes(), &mut port);
+                                Some(port)
+                            }
+                            Ok(()) => None,
+                        }
+                    };
                     match (&want, &wrote.answer) {
                         (Writes::Refused(expected), Err(port)) => {
-                            let map = |at: usize| forms::code_point_of_octet(text, at);
+                            let map = |at: usize| match entry.unit {
+                                Unit::Octets => forms::code_point_of_octet(text, at),
+                                Unit::Utf16 => forms::code_point_of_utf16(text, at),
+                                Unit::CodePoints => Ok(at),
+                            };
                             let changed =
                                 wrote.after != wrote.before || wrote.capacity.0 != wrote.capacity.1;
                             if changed && hub.on("a refused write writes nothing") {
                                 out.push(format!("{tallied} refused, and changed the sink"));
                             }
                             self.refused_faults(hub, case, &tallied, port, expected, &map, out);
-                            let source = Source::of_text(text);
-                            for fault in leak::leak_faults(hub, case, port, &source, None) {
+                            let source = Source::of_text(case, text);
+                            for fault in leak::leak_faults(hub, case, port, &source, &again) {
                                 out.push(format!("{tallied} {fault}"));
                             }
                         }
-                        _ => self.judge_wrote(hub, case, &tallied, &wrote, &want, out),
+                        _ => self.judge_wrote(hub, case, &tallied, &wrote, &want, &again, out),
                     }
                     answers.push((sink, wrote));
                 }
@@ -1796,6 +1938,10 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Asks for Format<F, V> {
         std::any::type_name::<F>()
     }
 
+    fn value_type(&self) -> &'static str {
+        std::any::type_name::<V>()
+    }
+
     fn writer_limits(&self) -> &[(&'static str, &'static str)] {
         &self.writer_limits
     }
@@ -2025,6 +2171,13 @@ impl<F: Copy + PartialEq + Debug + 'static, V: 'static> Asks for Format<F, V> {
                     self.name, entry.name
                 ));
             }
+        }
+        if self.value_figures.is_some() {
+            out.push(format!(
+                "NOT HELD: {}: the figures a refusal takes from the value are held to the \
+                 adapter's function of the case, which an assessor reads against the README",
+                self.name
+            ));
         }
         if self.limit_bound.is_some() {
             out.push(format!(

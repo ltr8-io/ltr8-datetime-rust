@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use super::adapter::Unit;
+use super::adapter::{Answer, Member};
 use super::made_up::{self, MadeUpHub};
 use super::readme::{bound_of, figure, read_readme};
 use super::run;
@@ -12,7 +13,7 @@ use super::runner::{Run, Test, asked};
 use super::suite::{Plant, open_hub_at, pin_in};
 
 /// Every test of the reader's own, by its name.
-pub const TESTS: [Test; 8] = [
+pub const TESTS: [Test; 11] = [
     own(
         "the_runner_refuses_what_would_run_fewer_tests",
         the_runner_refuses_what_would_run_fewer_tests,
@@ -41,6 +42,18 @@ pub const TESTS: [Test; 8] = [
     own(
         "the_hub_s_tool_runs_on_a_python_of_3_13",
         the_hub_s_tool_runs_on_a_python_of_3_13,
+    ),
+    own(
+        "an_answer_is_compared_by_its_type_first",
+        an_answer_is_compared_by_its_type_first,
+    ),
+    own(
+        "a_run_of_the_text_moving_with_it_fails_and_the_crate_s_words_pass",
+        a_run_of_the_text_moving_with_it_fails_and_the_crate_s_words_pass,
+    ),
+    own(
+        "what_a_value_function_is_handed_and_a_value_s_figures_and_members_are_held",
+        what_a_value_function_is_handed_and_a_value_s_figures_and_members_are_held,
     ),
 ];
 
@@ -210,6 +223,12 @@ pub fn the_readme_s_figures_and_tables_are_read() {
          | `TRUNCATED` | `utf8-text` | the octets end inside a sequence | the sequence's first \
          octet |\n",
         "",
+    )
+    .replace(
+        "| `NOT_DIGIT` | `octet` | a character that is no digit, or no character | that character, \
+         or 0 |\n\
+         | `ABOVE_255` | `octet` | digits of a number above 255 | 0 |\n",
+        "",
     );
     let readme = read_readme(Some(&one_row)).expect("a README of a table of one row");
     assert_eq!(
@@ -225,8 +244,17 @@ pub fn the_readme_s_figures_and_tables_are_read() {
     assert_ne!(two_tables, made_up::README);
     let readme = read_readme(Some(&two_tables)).expect("a README of two tables under a heading");
     let reasons: Vec<&String> = readme.tabled["reason"].iter().collect();
-    assert_eq!(reasons, ["DIGIT", "INVALID_START", "TRUNCATED"]);
-    let total = made_up::README.replace("| Total | 10 |", "| Total | 11 |");
+    assert_eq!(
+        reasons,
+        [
+            "ABOVE_255",
+            "DIGIT",
+            "INVALID_START",
+            "NOT_DIGIT",
+            "TRUNCATED"
+        ]
+    );
+    let total = made_up::README.replace("| Total | 15 |", "| Total | 16 |");
     assert!(
         read_readme(Some(&total)).is_err(),
         "a total the rows do not sum to was read"
@@ -243,7 +271,7 @@ pub fn a_library_of_no_formats_fits() {
     let line = run::run(&opened, true);
     println!("{}", line.text());
     assert!(line.ok(), "the made-up hub: {}", line.text());
-    assert_eq!((line.cases, line.run, line.passed), (10, 10, 10));
+    assert_eq!((line.cases, line.run, line.passed), (15, 15, 15));
 }
 
 /// The index a port counts in UTF-16 units, stated so, is mapped to the hub's code points; the
@@ -307,4 +335,203 @@ pub fn the_hub_s_tool_runs_on_a_python_of_3_13() {
         refused.is_err_and(|why| why.contains("3.13")),
         "a Python of 3.12 was taken"
     );
+}
+
+/// The made-up hub's run, under a plant, as the faults and the failed cases' words.
+fn made_up_run(plant: Plant) -> Vec<String> {
+    let hub = MadeUpHub::new(None);
+    let adapter = made_up::adapter(&hub, Unit::Utf16);
+    let opened = open_hub_at(&adapter, &hub.root(), plant, None);
+    let line = run::run(&opened, false);
+    let mut out = line.faults.clone();
+    for (id, words) in &line.failed {
+        out.extend(words.iter().map(|w| format!("{id}: {w}")));
+    }
+    out
+}
+
+/// The made-up hub's cases share runs with the crate's fixed words, a reason's digits (`255` of
+/// `Above255` in `2550`), a reason's letters (`Digit` in `Digit 7`) and a `Debug`'s field names
+/// and punctuation (`, digit: 5 }`), of reads and of a write, and pass whole: no false leak. A
+/// run of three code points of the text planted in a refusal's words, which moves with the
+/// text, fails a read and a write; and a write's refusal planted with the text whole fails.
+pub fn a_run_of_the_text_moving_with_it_fails_and_the_crate_s_words_pass() {
+    let hub = MadeUpHub::new(None);
+    let adapter = made_up::adapter(&hub, Unit::Utf16);
+    let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+    let line = run::run(&opened, true);
+    assert!(line.ok(), "the made-up hub: {}", line.text());
+    for (format, note) in [
+        (
+            "octet",
+            ": a run of the input in its words, the crate's own",
+        ),
+        (
+            "digit-free",
+            ": a run of the input in its words, the crate's own",
+        ),
+        ("digit-free", ": held by an altered write"),
+    ] {
+        assert!(
+            made_up::COUNTS
+                .asked
+                .iter()
+                .any(|(n, k)| *n == format!("{format}{note}") && *k > 0),
+            "the made-up hub's counts state no {format}{note}"
+        );
+    }
+    let planted = made_up_run(Plant {
+        leak_run: true,
+        ..Plant::default()
+    });
+    for (id, entry) in [
+        ("octets.octet.2", "octet(str)"),
+        ("refusals.digit-free.3", "digit_free(str)"),
+        ("refusals.digit-free.4", "write_digit_free(a str, String)"),
+    ] {
+        assert!(
+            planted
+                .iter()
+                .any(|f| f.starts_with(id) && f.contains(entry) && f.contains("moves with it")),
+            "a run of the text in the words of {entry} passed {id}: {planted:#?}"
+        );
+    }
+    let planted = made_up_run(Plant {
+        leak: true,
+        ..Plant::default()
+    });
+    assert!(
+        planted
+            .iter()
+            .any(|f| f.contains("write_digit_free(a str, String)")),
+        "a write's refusal holding the text passed: {planted:#?}"
+    );
+}
+
+/// A read by a value function hands what its adapter states, by identity where it hands the
+/// text: a copy of the text fails, and a read that states nothing is a fault. A refusal's figure
+/// of the value is held to the adapter's function of the case, both ways. The public methods of
+/// a type a read answers are each stated, asked or unasked, both ways. A ranged read's index
+/// counted from the larger text's start fails.
+pub fn what_a_value_function_is_handed_and_a_value_s_figures_and_members_are_held() {
+    let copied = made_up_run(Plant {
+        handed_copy: true,
+        ..Plant::default()
+    });
+    assert!(
+        copied
+            .iter()
+            .any(|f| f.contains("letters_with") && f.contains("and not the text given")),
+        "a value function handed a copy of the text passed: {copied:#?}"
+    );
+    let unstated = made_up_run(Plant {
+        handed_unstated: true,
+        ..Plant::default()
+    });
+    assert!(
+        unstated
+            .iter()
+            .any(|f| f.contains("letters_with") && f.contains("states not what the function")),
+        "a read by a value function stating nothing passed: {unstated:#?}"
+    );
+    let figure = made_up_run(Plant {
+        answer: Some(Box::new(|_, answer| {
+            if let Answer::Refused(port) = answer {
+                if let Some(d) = port.said.figures.get_mut("digit") {
+                    *d = serde_json::json!(d.as_u64().unwrap_or(0) + 1);
+                }
+            }
+        })),
+        ..Plant::default()
+    });
+    assert!(
+        figure
+            .iter()
+            .any(|f| f.starts_with("refusals.digit-free") && f.contains("of the value")),
+        "a figure of the value planted wrong passed: {figure:#?}"
+    );
+    let added = made_up_run(Plant {
+        answer: Some(Box::new(|_, answer| {
+            if let Answer::Refused(port) = answer {
+                port.said
+                    .figures
+                    .insert("planted".into(), serde_json::json!(1));
+            }
+        })),
+        ..Plant::default()
+    });
+    assert!(
+        added
+            .iter()
+            .any(|f| f.starts_with("octets.octet") && f.contains("of the value")),
+        "a figure of the value no case computes passed: {added:#?}"
+    );
+    let ranged = made_up_run(Plant {
+        index_from_buffer: true,
+        ..Plant::default()
+    });
+    assert!(
+        ranged
+            .iter()
+            .any(|f| f.starts_with("refusals.digit-free.1") && f.contains("a range of a str")),
+        "an index counted from the larger text's start passed: {ranged:#?}"
+    );
+    let hub = MadeUpHub::new(None);
+    let surface_of = |members: Vec<(&'static str, &'static [(&'static str, Member)])>| {
+        let mut adapter = made_up::adapter(&hub, Unit::Utf16);
+        adapter.value_members = members;
+        let opened = open_hub_at(&adapter, &hub.root(), Plant::default(), None);
+        super::surface::surface_faults(&opened)
+    };
+    assert!(surface_of(made_up::adapter(&hub, Unit::Utf16).value_members).is_empty());
+    let none = surface_of(vec![]);
+    assert!(
+        none.iter().any(|f| f.contains("the type Octet")),
+        "a type a read answers, its members unstated, passed: {none:?}"
+    );
+    let fewer = surface_of(vec![("Octet", &[("value", Member::Asked)])]);
+    assert!(
+        fewer.iter().any(|f| f.contains("Octet::is_zero")),
+        "a member of a value left unstated passed: {fewer:?}"
+    );
+    let more = surface_of(vec![(
+        "Octet",
+        &[
+            ("value", Member::Asked),
+            ("is_zero", Member::Unasked("a plant")),
+            ("planted", Member::Unasked("a plant")),
+        ],
+    )]);
+    assert!(
+        more.iter().any(|f| f.contains("Octet::planted")),
+        "a member of a value the source lacks passed: {more:?}"
+    );
+}
+
+/// An answer is the value the case states only where it is of the same type: an integer is no
+/// float of its value, no string of its digits and no boolean, and a float is the float it is.
+pub fn an_answer_is_compared_by_its_type_first() {
+    use super::json::same_json;
+    use serde_json::json;
+    for (a, b) in [
+        (json!(1), json!(1)),
+        (json!(u64::MAX), json!(u64::MAX)),
+        (json!(-1), json!(-1)),
+        (json!(1.5), json!(1.5)),
+        (json!({"a": [1, "x"]}), json!({"a": [1, "x"]})),
+    ] {
+        assert!(same_json(&a, &b), "{a} and {b} were told apart");
+    }
+    for (a, b) in [
+        (json!(1), json!(1.0)),
+        (json!(1), json!("1")),
+        (json!(1), json!(true)),
+        (json!(0), json!(null)),
+        (json!(1.5), json!(1.25)),
+        (json!(-1), json!(u64::MAX)),
+        (json!([1]), json!([1.0])),
+        (json!({"a": 1}), json!({"a": 1, "b": 2})),
+    ] {
+        assert!(!same_json(&a, &b), "{a} and {b} were taken alike");
+    }
 }

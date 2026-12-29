@@ -355,6 +355,34 @@ fn whole_plants() -> Vec<(&'static str, MakePlant)> {
                 ..Plant::default()
             }),
         ),
+        (
+            "a run of the text in a refusal's words",
+            Box::new(|| Plant {
+                leak_run: true,
+                ..Plant::default()
+            }),
+        ),
+        (
+            "a ranged read's index counted from the larger text's start",
+            Box::new(|| Plant {
+                index_from_buffer: true,
+                ..Plant::default()
+            }),
+        ),
+        (
+            "a value function handed a copy of the text",
+            Box::new(|| Plant {
+                handed_copy: true,
+                ..Plant::default()
+            }),
+        ),
+        (
+            "a read by a value function stating nothing of what it hands",
+            Box::new(|| Plant {
+                handed_unstated: true,
+                ..Plant::default()
+            }),
+        ),
     ];
     for step in ["read back", "read again", "write again"] {
         out.push((
@@ -485,12 +513,21 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
     let readme = fs::read_to_string(root.join("conformance/cases/README.md")).expect("README");
     let (mut plants, more) = readme_plants(&readme);
     plants.extend(more);
+    // The plants of a table's rows first, which these holds are of; each plant's run with every
+    // hold on is opened once, for both.
+    plants.sort_by_key(|(what, _)| !what.starts_with("a row of a table"));
+    let mut faults_on: Vec<Option<bool>> = vec![None; plants.len()];
     for hold in ["tables of names", "rows give formats their names"] {
-        let killed = plants.iter().find(|(_, text)| {
-            !open_faults(&adapter, Some(text), None).is_empty()
-                && open_faults(&adapter, Some(text), Some(hold)).is_empty()
-        });
-        out.insert(hold, killed.map(|(what, _)| what.clone()));
+        let mut killed = None;
+        for (at, (what, text)) in plants.iter().enumerate() {
+            let on = *faults_on[at]
+                .get_or_insert_with(|| !open_faults(&adapter, Some(text), None).is_empty());
+            if on && open_faults(&adapter, Some(text), Some(hold)).is_empty() {
+                killed = Some(what.clone());
+                break;
+            }
+        }
+        out.insert(hold, killed);
     }
     let stated = adapter
         .sections
@@ -521,6 +558,19 @@ fn whole_holds(make: fn() -> Adapter) -> BTreeMap<&'static str, Option<String>> 
         "the surface",
         killed.then(|| "an export set aside the crate lacks".to_string()),
     );
+    let mut unnamed = make();
+    let mut killed = None;
+    if let Some((ty, members)) = unnamed.value_members.first_mut() {
+        let ty = *ty;
+        let fewer: Vec<_> = members.iter().skip(1).copied().collect();
+        *members = Box::leak(fewer.into_boxed_slice());
+        if !surface(&unnamed, None).is_empty()
+            && surface(&unnamed, Some("the members of a value")).is_empty()
+        {
+            killed = Some(format!("a member of {ty} left unstated"));
+        }
+    }
+    out.insert("the members of a value", killed);
     let copy = TempDir::new("by-hand");
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for source in adapter.source {

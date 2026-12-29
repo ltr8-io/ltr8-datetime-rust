@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::adapter::short_type;
+use super::adapter::{Member, short_type};
 use super::suite::Hub;
 
 /// The source of a crate: each file under its roots.
@@ -525,9 +525,24 @@ fn strip_attributes(text: &str) -> String {
     out
 }
 
+/// The items `lib.rs` makes public at the crate's root: those outside every brace, so that a
+/// method of an `impl` is a member of its type and no export.
 fn exports_of(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
+    let mut depth = vec![0usize; text.len() + 1];
+    let mut d = 0usize;
+    for (i, b) in text.bytes().enumerate() {
+        depth[i] = d;
+        match b {
+            b'{' => d += 1,
+            b'}' => d = d.saturating_sub(1),
+            _ => {}
+        }
+    }
     for at in words(text, "pub") {
+        if depth[at] > 0 {
+            continue;
+        }
         let rest = text[at + 3..].trim_start();
         if let Some(rest) = rest.strip_prefix("use ") {
             let end = rest.find(';').unwrap_or(rest.len());
@@ -593,24 +608,21 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
             }
         }
         let crate_root = format!("{}::", adapter.crate_name);
+        // A type that serves several formats is asked by them all: its members are those any of
+        // them asks or names unasked.
+        let mut of_type: BTreeMap<String, (BTreeSet<&str>, BTreeSet<&str>)> = BTreeMap::new();
         for f in &adapter.formats {
-            let ty = short_type(f.type_name()).to_string();
-            if !f.type_name().starts_with(&crate_root) {
-                // A format of functions alone, as a library of no formats has: its type is the
-                // adapter's, and each entry is a function the crate exports.
-                for name in f.members().0 {
-                    if !surface.exports.contains(name) {
-                        faults.push(format!(
-                            "the adapter asks {name} of {}, which the crate does not export",
-                            f.name()
-                        ));
-                    }
-                }
-                continue;
+            if f.type_name().starts_with(&crate_root) {
+                let (entries, unasked) = f.members();
+                let held = of_type
+                    .entry(short_type(f.type_name()).to_string())
+                    .or_default();
+                held.0.extend(entries);
+                held.1.extend(unasked.iter().map(|(n, _)| *n));
             }
-            let members = surface.members.get(&ty).cloned().unwrap_or_default();
-            let (entries, unasked) = f.members();
-            let unasked: BTreeSet<&str> = unasked.iter().map(|(n, _)| *n).collect();
+        }
+        for (ty, (entries, unasked)) in &of_type {
+            let members = surface.members.get(ty).cloned().unwrap_or_default();
             for name in &members {
                 if !entries.contains(name.as_str()) && !unasked.contains(name.as_str()) {
                     faults.push(format!(
@@ -625,9 +637,68 @@ pub fn surface_faults(hub: &Hub) -> Vec<String> {
                     ));
                 }
             }
-            for name in entries.intersection(&unasked) {
+            for name in entries.intersection(unasked) {
                 faults.push(format!(
                     "the adapter names {ty}::{name} unasked, and asks it"
+                ));
+            }
+        }
+        for f in &adapter.formats {
+            if !f.type_name().starts_with(&crate_root) {
+                // A format of functions alone, as a library of no formats has: its type is the
+                // adapter's, and each entry is a function the crate exports.
+                for name in f.members().0 {
+                    if !surface.exports.contains(name) {
+                        faults.push(format!(
+                            "the adapter asks {name} of {}, which the crate does not export",
+                            f.name()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if hub.on("the members of a value") {
+        let crate_root = format!("{}::", adapter.crate_name);
+        let answered: BTreeSet<String> = adapter
+            .formats
+            .iter()
+            .filter(|f| f.value_type().starts_with(&crate_root))
+            .map(|f| short_type(f.value_type()).to_string())
+            .collect();
+        let stated: BTreeMap<&str, &[(&str, Member)]> =
+            adapter.value_members.iter().copied().collect();
+        for ty in &answered {
+            let members = surface.members.get(ty).cloned().unwrap_or_default();
+            let Some(list) = stated.get(ty.as_str()) else {
+                if !members.is_empty() {
+                    faults.push(format!(
+                        "the type {ty}, which a read answers, has public members {members:?}, \
+                         which the adapter states not, each asked or unasked"
+                    ));
+                }
+                continue;
+            };
+            let named: BTreeSet<&str> = list.iter().map(|(n, _)| *n).collect();
+            for name in &members {
+                if !named.contains(name.as_str()) {
+                    faults.push(format!(
+                        "the member {ty}::{name} of a value is neither asked nor named unasked"
+                    ));
+                }
+            }
+            for name in &named {
+                if !members.contains(*name) {
+                    faults.push(format!(
+                        "the adapter names {ty}::{name}, which the source of {ty} has not"
+                    ));
+                }
+            }
+        }
+        for ty in stated.keys() {
+            if !answered.contains(*ty) {
+                faults.push(format!(
+                    "the adapter states the members of {ty}, which no read answers"
                 ));
             }
         }

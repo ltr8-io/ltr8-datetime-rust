@@ -3,8 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::adapter::{Adapter, Counts, Section};
+use super::leak::NOTES;
 use super::suite::{ANSWERS, Case, Hub, skipped_by};
 
 /// What the reader asked: of the case judged, and over the run.
@@ -21,17 +24,10 @@ impl Tally {
     }
 }
 
-/// The names the run notes that no shape asks: what it found it could not hold.
+/// The names the run notes that no shape asks: how the words of each refusal were held.
 pub fn run_alone(name: &str) -> bool {
-    ALONE.iter().any(|alone| name.ends_with(alone))
+    NOTES.iter().any(|(end, _)| name.ends_with(end))
 }
-
-/// The ends of the names the run notes alone: how the ASCII of each refused text was held.
-pub const ALONE: [&str; 3] = [
-    ": held by no altered read",
-    ": held by an altered read",
-    ": nothing to alter",
-];
 
 /// The words of a panic.
 pub fn panic_words(payload: &(dyn std::any::Any + Send)) -> String {
@@ -206,7 +202,83 @@ impl Line {
 /// cases alone (`whole` false) holds nothing that only every case could clear: the figures, the
 /// surface, the differences listed and the questions of the README's own sections.
 pub fn run(hub: &Hub, whole: bool) -> Line {
+    run_asking(hub, whole).0
+}
+
+/// A run of the port's suite with every hold on and no plant, made once a process and shared by
+/// the tests that read it: its line, and the cases, by their place in the suite, that ask each
+/// question of the tally.
+pub struct Judged {
+    pub line: Line,
+    pub asked: BTreeMap<String, Vec<usize>>,
+}
+
+/// The run of the hub's checkout with no plant, made by the first test that asks it.
+pub fn judged_once(hub: &Hub) -> Arc<Judged> {
+    static RUNS: Mutex<BTreeMap<PathBuf, Arc<OnceLock<Arc<Judged>>>>> = Mutex::new(BTreeMap::new());
+    assert!(
+        hub.plant.is_default(),
+        "the run made once is of a hub with no plant"
+    );
+    let cell = RUNS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(hub.root.clone())
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let (line, asked) = run_asking(hub, true);
+        Arc::new(Judged { line, asked })
+    })
+    .clone()
+}
+
+/// A run of some cases alone, by their places in the suite: the hub's faults and those of its
+/// files, and each case judged; nothing that only every case could clear.
+pub fn run_some(hub: &Hub, places: &[usize]) -> Line {
+    let mut line = Line {
+        commit: hub
+            .commit
+            .clone()
+            .unwrap_or_else(|| "no commit".to_string()),
+        files: hub.families.len(),
+        faults: hub.faults.clone(),
+        ..Line::default()
+    };
+    for family in &hub.families {
+        line.faults.extend(
+            family
+                .faults
+                .iter()
+                .map(|f| format!("{}: {f}", family.name)),
+        );
+    }
+    let all: Vec<&Case> = hub.cases().collect();
+    for at in places {
+        let Some(case) = all.get(*at) else {
+            continue;
+        };
+        line.cases += 1;
+        if let Some(skip) = skipped_by(hub, case) {
+            *line.skipped.entry(skip.to_string()).or_default() += 1;
+            continue;
+        }
+        line.run += 1;
+        let differs = judged(hub, case);
+        if differs.is_empty() {
+            line.passed += 1;
+        } else {
+            line.failed.insert(case.id.clone(), differs);
+        }
+    }
+    line
+}
+
+/// A run, and the cases that ask each question of the tally.
+pub fn run_asking(hub: &Hub, whole: bool) -> (Line, BTreeMap<String, Vec<usize>>) {
     let adapter = hub.adapter;
+    let mut asked: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut at = 0;
     let mut line = Line {
         commit: hub
             .commit
@@ -226,12 +298,18 @@ pub fn run(hub: &Hub, whole: bool) -> Line {
         );
         for case in &family.cases {
             line.cases += 1;
+            at += 1;
             if let Some(skip) = skipped_by(hub, case) {
                 *line.skipped.entry(skip.to_string()).or_default() += 1;
                 continue;
             }
             line.run += 1;
             let differs = judged(hub, case);
+            for name in hub.tally.borrow().case.keys() {
+                if !run_alone(name) {
+                    asked.entry(name.clone()).or_default().push(at - 1);
+                }
+            }
             if adapter.differences.iter().any(|d| d.id == case.id) {
                 line.differences += 1;
             }
@@ -257,7 +335,7 @@ pub fn run(hub: &Hub, whole: bool) -> Line {
         line.faults.extend(super::surface::surface_faults(hub));
     }
     line.notes = notes(hub, &line);
-    line
+    (line, asked)
 }
 
 /// Where the questions the adapter states of a section of the README were asked other times
@@ -376,20 +454,31 @@ pub fn notes(hub: &Hub, line: &Line) -> Vec<String> {
             .any(|w| name.contains(w));
         if unheld {
             claimed.push(format!("NOT HELD: {name}, {times} times"));
-        } else if let Some(format) = name.strip_suffix(ALONE[0]) {
-            let of = |end: &str| {
+        } else if let Some((at, (end, _))) = NOTES
+            .iter()
+            .enumerate()
+            .find(|(_, (end, unheld))| *unheld && name.ends_with(end))
+        {
+            let format = &name[..name.len() - end.len()];
+            let of = |at: usize| {
                 line.asked
-                    .get(&format!("{format}{end}"))
+                    .get(&format!("{format}{}", NOTES[at].0))
                     .copied()
                     .unwrap_or(0)
             };
-            claimed.push(format!(
-                "NOT HELD: {name}, {times} times, of {} refusals of a read; {} by an altered read, \
-                 and {} with nothing to alter",
-                times + of(ALONE[1]) + of(ALONE[2]),
-                of(ALONE[1]),
-                of(ALONE[2]),
-            ));
+            claimed.push(match at {
+                1 | 4 => {
+                    let asked = if at == 1 { "read" } else { "write" };
+                    format!(
+                        "NOT HELD: {name}, {times} times, of {} refusals of a {asked}; {} by an \
+                         altered {asked}, and {} with nothing to alter",
+                        times + of(at - 1) + of(at + 1),
+                        of(at - 1),
+                        of(at + 1),
+                    )
+                }
+                _ => format!("NOT HELD: {name}, {times} times"),
+            });
         }
     }
     for f in &adapter.formats {
@@ -398,6 +487,16 @@ pub fn notes(hub: &Hub, line: &Line) -> Vec<String> {
                 .into_iter()
                 .filter(|n| n.starts_with("NOT HELD: ")),
         );
+    }
+    for (ty, members) in &adapter.value_members {
+        for (name, member) in *members {
+            if let super::adapter::Member::Unasked(why) = member {
+                claimed.push(format!(
+                    "NOT HELD: the member {ty}::{name} of a value a read answers is not asked: \
+                     {why}"
+                ));
+            }
+        }
     }
     for (name, why) in &adapter.debug_by_hand {
         claimed.push(format!(
@@ -411,9 +510,10 @@ pub fn notes(hub: &Hub, line: &Line) -> Vec<String> {
             .to_string(),
     );
     claimed.push(
-        "NOT HELD: the ASCII of an input is held through a read of the text altered; where no \
-         altered read gives the same refusal, as of a write of a value, its runs of ASCII are \
-         held whole and not in part"
+        "NOT HELD: a run of three octets or more that the input and a refusal's words share is \
+         held through an ask of the input with the run moved; a run of no digit or letter, and \
+         one whose every move changes the refusal, is the crate's own or the input's untold, and \
+         is counted"
             .to_string(),
     );
     let mut out = Vec::new();

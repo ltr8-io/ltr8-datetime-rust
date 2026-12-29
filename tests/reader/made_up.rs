@@ -1,7 +1,11 @@
 //! A made-up hub, and the adapter of a made-up port of a library of no formats (`made_up/lib.rs`),
 //! for the reader's own tests: a library of functions alone fits the reader, its README of no
 //! formats and no limit is read, and an index the port counts in UTF-16 units is mapped to the
-//! hub's code points. The hub is written to a directory of the test's own and committed there.
+//! hub's code points. Its cases share runs of the input with the crate's fixed words, a reason's
+//! digits, the letters of a reason and the punctuation of a `Debug`, which are no leak; one
+//! refusal carries a figure of the value, one function hands its value function the text it
+//! read, one writes a text, and one answers a type of the crate's with public methods. The hub is
+//! written to a directory of the test's own and committed there, with the hub's tool where given.
 
 use std::fs;
 use std::path::Path;
@@ -9,16 +13,20 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::adapter::{
-    Adapter, Counts, Kind, Listing, Made, Options, Pin, PortError, Refusal, Said, Section, Sure,
-    Unit, boolean_shape, integer_shape, text_shape,
+    Adapter, Counts, Handed, Kind, Listing, Made, Member, Options, Pin, PortError, ReadEntry,
+    Refusal, Said, Section, Sure, Target, Unit, WriteText, boolean_shape, handing, integer_shape,
+    text_shape,
 };
 use super::json::{Json, file_text};
 use super::judge::{Asks, Format};
-use super::made_up_lib::{Reason, TextError, digit_free, letters, letters_more_than, utf8_text};
+use super::made_up_lib::{
+    Octet, Reason, TextError, digit_free, letters, letters_more_than, letters_with, octet,
+    utf8_text, write_digit_free,
+};
 use super::tool::{TempDir, git};
 use crate::asks;
 
-/// The made-up hub's README: the contract's place held by its markers, a library of four
+/// The made-up hub's README: the contract's place held by its markers, a library of five
 /// functions, no limit, no writer's reason and no writer's option.
 pub const README: &str = "# The conformance suite
 
@@ -45,6 +53,7 @@ The contract every hub's suite shares stands here, which the reader does not rea
 | `letters-more-than` | Whether a text holds more than `max` letters | a text | `true` or `false` |
 | `utf8-text` | The text octets encode, where they are UTF-8 | octets | the text; or refused |
 | `digit-free` | The text, where it holds no ASCII digit | a text | the text; or refused |
+| `octet` | The octet a text's decimal digits give | a text | an integer; or refused |
 
 ## The reasons
 
@@ -53,6 +62,8 @@ The contract every hub's suite shares stands here, which the reader does not rea
 | `INVALID_START` | `utf8-text` | an octet begins no sequence | that octet |
 | `TRUNCATED` | `utf8-text` | the octets end inside a sequence | the sequence's first octet |
 | `DIGIT` | `digit-free` | a digit, where the text is to hold none | that character |
+| `NOT_DIGIT` | `octet` | a character that is no digit, or no character | that character, or 0 |
+| `ABOVE_255` | `octet` | digits of a number above 255 | 0 |
 
 ## The options
 
@@ -81,8 +92,9 @@ No option of this library is a writer's.
 | Family | Cases | What it aims at |
 |---|---:|---|
 | [`counts`](counts.json) | 5 | Letters counted, and a limit passed or not |
-| [`refusals`](refusals.json) | 5 | Octets that are not UTF-8, and a digit where none belongs |
-| Total | 10 | |
+| [`refusals`](refusals.json) | 7 | Octets that are not UTF-8, and a digit where none belongs |
+| [`octets`](octets.json) | 3 | An octet's digits, a number above 255, and a character of none |
+| Total | 15 | |
 ";
 
 /// The name of the pin's line in the made-up port's script.
@@ -121,10 +133,38 @@ pub fn families() -> Vec<(&'static str, &'static str, Vec<Json>)> {
                     "input": "\u{1F600}a7", "refused": {"reason": "DIGIT", "index": 2}}),
                 json!({"id": "refusals.digit-free.2", "format": "digit-free", "input": "ab",
                     "accepted": "ab"}),
+                // The letters of the reason, which the refusal's Debug holds as its own.
+                json!({"id": "refusals.digit-free.3", "format": "digit-free",
+                    "input": "Digit 7", "refused": {"reason": "DIGIT", "index": 6}}),
+                // The punctuation and a field's name of the refusal's Debug.
+                json!({"id": "refusals.digit-free.4", "format": "digit-free",
+                    "input": "x, digit: 5 }", "refused": {"reason": "DIGIT", "index": 10}}),
+            ],
+        ),
+        (
+            "octets",
+            "An octet's digits, a number above 255, and a character of none.",
+            vec![
+                json!({"id": "octets.octet.1", "format": "octet", "input": "200",
+                    "accepted": 200}),
+                // The digits of the reason's own name, `Above255`, in the text.
+                json!({"id": "octets.octet.2", "format": "octet", "input": "2550",
+                    "refused": {"reason": "ABOVE_255", "index": 0}}),
+                json!({"id": "octets.octet.3", "format": "octet", "input": "2x",
+                    "refused": {"reason": "NOT_DIGIT", "index": 1}}),
             ],
         ),
     ]
 }
+
+/// The made-up hub's `check.py`, which the hub's tool reads for its spec: no format, so that the
+/// tool plants no write and says so.
+pub const CHECK: &str = "\"\"\"The made-up hub's spec, of no format.\"\"\"
+
+import ltr8cases as lc
+
+SPEC = lc.Spec({})
+";
 
 /// A made-up hub written and committed in a directory of its own, with the made-up port's
 /// script that pins its commit; `readme` in place of the README, where given.
@@ -135,9 +175,21 @@ pub struct MadeUpHub {
 
 impl MadeUpHub {
     pub fn new(readme: Option<&str>) -> MadeUpHub {
+        MadeUpHub::with_tool(readme, None)
+    }
+
+    /// The made-up hub, with the hub's tool `ltr8cases.py` copied from `tool` and a `check.py` of
+    /// no format beside it.
+    pub fn with_tool(readme: Option<&str>, tool: Option<&Path>) -> MadeUpHub {
         let dir = TempDir::new("made-up-hub");
         let cases = dir.path.join("hub/conformance/cases");
         fs::create_dir_all(&cases).expect("the cases' directory");
+        if let Some(tool) = tool {
+            let tools = dir.path.join("hub/conformance/tools");
+            fs::create_dir_all(&tools).expect("the tools' directory");
+            fs::copy(tool, tools.join("ltr8cases.py")).expect("the hub's tool");
+            fs::write(tools.join("check.py"), CHECK).expect("the spec");
+        }
         fs::write(cases.join("README.md"), readme.unwrap_or(README)).expect("the README");
         for (name, about, family) in families() {
             fs::write(
@@ -172,11 +224,28 @@ impl PortError for TextError {
                     Reason::InvalidStart => "INVALID_START",
                     Reason::Truncated => "TRUNCATED",
                     Reason::Digit => "DIGIT",
+                    Reason::NotDigit => "NOT_DIGIT",
+                    Reason::Above255 => "ABOVE_255",
                 };
                 Said::new(Kind::Syntax, name).index(index)
             }
+            TextError::Digit { index, digit } => Said::new(Kind::Syntax, "DIGIT")
+                .index(index)
+                .figure("digit", json!(digit)),
         }
     }
+}
+
+/// The figure a refusal of `digit-free` takes from the value, as the adapter computes it from the
+/// case: the value of the text's first digit.
+fn digit_of(case: &super::suite::Case) -> std::collections::BTreeMap<String, Json> {
+    let first = case
+        .input_str()
+        .and_then(|t| t.chars().find(char::is_ascii_digit));
+    first
+        .map(|c| ("digit".to_string(), json!(c as u8 - b'0')))
+        .into_iter()
+        .collect()
 }
 
 /// The options of a case as the made-up library's functions take them: no format of its own.
@@ -224,12 +293,29 @@ fn text_fields(v: &String) -> Json {
 }
 
 fn refusals() -> Vec<Refusal> {
-    vec![Refusal {
-        kind: Kind::Syntax,
-        type_name: "TextError",
-        variant: "Syntax",
-        names: &[],
-    }]
+    vec![
+        Refusal {
+            kind: Kind::Syntax,
+            type_name: "TextError",
+            variant: "Syntax",
+            names: &[],
+        },
+        Refusal {
+            kind: Kind::Syntax,
+            type_name: "TextError",
+            variant: "Digit",
+            names: &["DIGIT"],
+        },
+    ]
+}
+
+fn octet_of(value: &Json) -> Result<Octet, &'static str> {
+    let text = value.as_u64().ok_or("no integer")?.to_string();
+    octet(&text).map_err(|_| "no octet")
+}
+
+fn octet_fields(v: &Octet) -> Json {
+    json!(v.value())
 }
 
 fn letters_format() -> Box<dyn Asks> {
@@ -238,6 +324,11 @@ fn letters_format() -> Box<dyn Asks> {
     let mut f = Format::new("letters", l, made, count_of, count_fields);
     f.reads
         .push(asks!(read_str, count_fields => |f, t| letters(t).sure()));
+    f.reads.push(ReadEntry::by_value_str(
+        "letters_with",
+        Handed::Text,
+        |_, t, k| letters_with(t, |text, n| k(handing(json!(n), text.as_bytes()))).sure(),
+    ));
     Box::new(f)
 }
 
@@ -269,6 +360,30 @@ fn digit_free_format(unit: Unit) -> Box<dyn Asks> {
     let mut f = Format::new("digit-free", l, made, text_of, text_fields);
     let read = asks!(read_str, text_fields => |f, t| digit_free(t).map(str::to_string));
     f.reads.push(read.counting(unit));
+    f.write_text = Some(
+        WriteText::new("write_digit_free", |_, t, into| match into {
+            Target::Text(s) => write_digit_free(t, s),
+            Target::Octets(v) => {
+                let mut s = String::new();
+                write_digit_free(t, &mut s)?;
+                v.extend_from_slice(s.as_bytes());
+                Ok(())
+            }
+        })
+        .counting(unit),
+    );
+    f.refusals = refusals();
+    f.reaches = vec!["Reason"];
+    f.value_figures = Some(digit_of);
+    Box::new(f)
+}
+
+fn octet_format() -> Box<dyn Asks> {
+    let mut l = listing(&[], &["NOT_DIGIT", "ABOVE_255"]);
+    l.value = Some(integer_shape);
+    let mut f = Format::new("octet", l, made, octet_of, octet_fields);
+    f.reads
+        .push(asks!(read_str, octet_fields => |f, t| octet(t)));
     f.refusals = refusals();
     f.reaches = vec!["Reason"];
     Box::new(f)
@@ -276,17 +391,36 @@ fn digit_free_format(unit: Unit) -> Box<dyn Asks> {
 
 /// The figures of a run of the made-up hub.
 pub const COUNTS: Counts = Counts {
-    run: 10,
+    run: 15,
     skipped: &[],
     asked: &[
         (
-            "digit-free: digit_free(a range of a str in its own characters)",
-            2,
+            "digit-free: a run of the input in its words, the crate's own",
+            66,
         ),
-        ("digit-free: digit_free(a range of a str)", 2),
-        ("digit-free: digit_free(str)", 2),
-        ("digit-free: held by an altered read", 3),
-        ("digit-free: make", 2),
+        (
+            "digit-free: digit_free(a range of a str in its own characters)",
+            4,
+        ),
+        ("digit-free: digit_free(a range of a str)", 4),
+        ("digit-free: digit_free(str)", 4),
+        ("digit-free: held by an altered read", 9),
+        ("digit-free: held by an altered write", 24),
+        ("digit-free: make", 4),
+        (
+            "digit-free: write_digit_free(a range of a str, String with room)",
+            4,
+        ),
+        ("digit-free: write_digit_free(a range of a str, String)", 4),
+        (
+            "digit-free: write_digit_free(a range of a str, Vec<u8> with room)",
+            4,
+        ),
+        ("digit-free: write_digit_free(a range of a str, Vec<u8>)", 4),
+        ("digit-free: write_digit_free(a str, String with room)", 4),
+        ("digit-free: write_digit_free(a str, String)", 4),
+        ("digit-free: write_digit_free(a str, Vec<u8> with room)", 4),
+        ("digit-free: write_digit_free(a str, Vec<u8>)", 4),
         (
             "letters-more-than: letters_more_than(a range of a str in its own characters)",
             2,
@@ -300,8 +434,20 @@ pub const COUNTS: Counts = Counts {
         ),
         ("letters: letters(a range of a str)", 2),
         ("letters: letters(str)", 2),
+        (
+            "letters: letters_with(a range of a str in its own characters)",
+            2,
+        ),
+        ("letters: letters_with(a range of a str)", 2),
+        ("letters: letters_with(str)", 2),
         ("letters: make", 2),
-        ("utf8-text: held by no altered read", 3),
+        ("octet: a run of the input in its words, the crate's own", 9),
+        ("octet: held by an altered read", 6),
+        ("octet: make", 3),
+        ("octet: octet(a range of a str in its own characters)", 3),
+        ("octet: octet(a range of a str)", 3),
+        ("octet: octet(str)", 3),
+        ("utf8-text: held by an altered read", 3),
         ("utf8-text: make", 3),
         ("utf8-text: nothing to alter", 3),
         (
@@ -331,6 +477,7 @@ pub fn adapter(hub: &MadeUpHub, unit: Unit) -> Adapter {
             letters_more_than_format(),
             utf8_text_format(),
             digit_free_format(unit),
+            octet_format(),
         ],
         declared: vec![],
         own: vec![],
@@ -355,6 +502,16 @@ pub fn adapter(hub: &MadeUpHub, unit: Unit) -> Adapter {
         set_aside: vec![],
         debug_by_hand: vec![],
         port_tests: vec![],
+        value_members: vec![(
+            "Octet",
+            &[
+                ("value", Member::Asked),
+                (
+                    "is_zero",
+                    Member::Unasked("a question of the value that no case states"),
+                ),
+            ],
+        )],
     }
 }
 

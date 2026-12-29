@@ -18,8 +18,8 @@ mod counts;
 
 use crate::asks;
 use crate::reader::adapter::{
-    Adapter, Kind, Listing, Made, MadeRefusal, Options, Pin, PortError, Refusal, Said, Section,
-    WriteEntry, WriteText, any_shape, boolean_shape, integer_shape, text_shape,
+    Adapter, Handed, Kind, Listing, Made, MadeRefusal, Member, Options, Pin, PortError, Refusal,
+    Said, Section, WriteEntry, WriteText, any_shape, boolean_shape, integer_shape, text_shape,
 };
 use crate::reader::json::Json;
 use crate::reader::judge::{Asks, Format};
@@ -149,6 +149,69 @@ pub fn adapter() -> Adapter {
         set_aside: vec![],
         debug_by_hand: vec![],
         port_tests: vec![],
+        value_members: vec![
+            (
+                "Date",
+                &[
+                    ("new", Member::Asked),
+                    ("year", Member::Asked),
+                    ("month", Member::Asked),
+                    ("day", Member::Asked),
+                ],
+            ),
+            (
+                "OffsetTime",
+                &[
+                    ("new", Member::Asked),
+                    ("hour", Member::Asked),
+                    ("minute", Member::Asked),
+                    ("second", Member::Asked),
+                    ("nanosecond", Member::Asked),
+                    ("offset_minutes", Member::Asked),
+                    ("unknown_offset", Member::Asked),
+                    (
+                        "cmp_utc",
+                        Member::Unasked(
+                            "an order of two values, which no case states; tests/value.rs and \
+                             tests/z_reading.rs hold it",
+                        ),
+                    ),
+                ],
+            ),
+            (
+                "OffsetDateTime",
+                &[
+                    ("new", Member::Asked),
+                    ("date", Member::Asked),
+                    ("time", Member::Asked),
+                    ("from_epoch_seconds", Member::Asked),
+                    (
+                        "epoch_nanoseconds",
+                        Member::Unasked(
+                            "the instant as one count, which no case states; tests/value.rs and \
+                             tests/epoch_seconds.rs hold it",
+                        ),
+                    ),
+                    (
+                        "cmp_instant",
+                        Member::Unasked(
+                            "an order of two values, which no case states; tests/value.rs holds it",
+                        ),
+                    ),
+                ],
+            ),
+            (
+                "Duration",
+                &[
+                    ("from_nanoseconds", Member::Asked),
+                    ("nanoseconds", Member::Asked),
+                ],
+            ),
+            (
+                "Period",
+                &[("from_months", Member::Asked), ("months", Member::Asked)],
+            ),
+        ],
     }
 }
 
@@ -309,8 +372,8 @@ impl PortError for SpanParserError {
                     .bound(span_bound(bound));
                 // The bound as the refusal's Debug holds it, a figure of the refusal's own.
                 match bound {
-                    SpanBound::Duration(v) => said.figure("nanoseconds", json!(v.nanoseconds())),
-                    SpanBound::Period(v) => said.figure("months", json!(v.months())),
+                    SpanBound::Duration(v) => said.spelling("nanoseconds", json!(v.nanoseconds())),
+                    SpanBound::Period(v) => said.spelling("months", json!(v.months())),
                     _ => said,
                 }
             }
@@ -806,24 +869,26 @@ fn date() -> Box<dyn Asks> {
     });
     f.reads = reads!(date_fields);
     f.reads.push(
-        asks!(by_value_str => |f, t, k| f.read_value(t, |year, month, day| {
+        asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t, |year, month, day| {
             k(json!({"year": year, "month": month, "day": day}))
         })),
     );
     f.reads.push(
-        asks!(by_value_octets => |f, t, k| f.read_value(t, |year, month, day| {
+        asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t, |year, month, day| {
             k(json!({"year": year, "month": month, "day": day}))
         })),
     );
     f.reads.push(
-        asks!(quiet_by_value_str => |f, t, k| f.try_read_value(t, |year, month, day| {
+        asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, |year, month, day| {
             k(json!({"year": year, "month": month, "day": day}))
-        })),
+        }))
+        ,
     );
     f.reads.push(
-        asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(t, |year, month, day| {
+        asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, |year, month, day| {
             k(json!({"year": year, "month": month, "day": day}))
-        })),
+        }))
+        ,
     );
     f.reads
         .push(asks!(read_str, date_fields => |f, t| Date::from_str(t)).standard_only());
@@ -927,13 +992,16 @@ fn time() -> Box<dyn Asks> {
         };
     }
     f.reads
-        .push(asks!(by_value_str => |f, t, k| f.read_value(t, parts!(k))));
+        .push(asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t, parts!(k))));
     f.reads
-        .push(asks!(by_value_octets => |f, t, k| f.read_value(t, parts!(k))));
-    f.reads
-        .push(asks!(quiet_by_value_str => |f, t, k| f.try_read_value(t, parts!(k))));
-    f.reads
-        .push(asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(t, parts!(k))));
+        .push(asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t, parts!(k))));
+    f.reads.push(
+        asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, parts!(k))),
+    );
+    f.reads.push(
+        asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, parts!(k)))
+            ,
+    );
     f.reads
         .push(asks!(read_str, time_fields => |f, t| OffsetTime::from_str(t)).standard_only());
     let write: WriteEntry<TimeFormat, OffsetTime> = asks!(write | f, v, s | f.write(s, *v));
@@ -1058,13 +1126,16 @@ fn date_time() -> Box<dyn Asks> {
         };
     }
     f.reads
-        .push(asks!(by_value_str => |f, t, k| f.read_value(t, parts!(k))));
+        .push(asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t, parts!(k))));
     f.reads
-        .push(asks!(by_value_octets => |f, t, k| f.read_value(t, parts!(k))));
-    f.reads
-        .push(asks!(quiet_by_value_str => |f, t, k| f.try_read_value(t, parts!(k))));
-    f.reads
-        .push(asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(t, parts!(k))));
+        .push(asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t, parts!(k))));
+    f.reads.push(
+        asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, parts!(k))),
+    );
+    f.reads.push(
+        asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, parts!(k)))
+            ,
+    );
     f.reads.push(
         asks!(read_str, date_time_fields => |f, t| OffsetDateTime::from_str(t)).standard_only(),
     );
@@ -1202,21 +1273,23 @@ fn duration() -> Box<dyn Asks> {
         .push(asks!(quiet_str, nanoseconds => |f, t| f.try_read_i64(t)));
     f.reads
         .push(asks!(quiet_octets, nanoseconds => |f, t| f.try_read_i64(t)));
-    f.reads
-        .push(asks!(by_value_str => |f, t, k| f.read_value(t, |n| {
-            k(json!({"nanoseconds": n.to_string()}))
-        })));
-    f.reads
-        .push(asks!(by_value_octets => |f, t, k| f.read_value(t, |n| {
-            k(json!({"nanoseconds": n.to_string()}))
-        })));
     f.reads.push(
-        asks!(quiet_by_value_str => |f, t, k| f.try_read_value(t, |n| {
+        asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t, |n| {
             k(json!({"nanoseconds": n.to_string()}))
         })),
     );
     f.reads.push(
-        asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(t, |n| {
+        asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t, |n| {
+            k(json!({"nanoseconds": n.to_string()}))
+        })),
+    );
+    f.reads.push(
+        asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, |n| {
+            k(json!({"nanoseconds": n.to_string()}))
+        })),
+    );
+    f.reads.push(
+        asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, |n| {
             k(json!({"nanoseconds": n.to_string()}))
         })),
     );
@@ -1330,18 +1403,24 @@ fn period() -> Box<dyn Asks> {
         .push(asks!(quiet_str, months => |f, t| f.try_read_i32(t)));
     f.reads
         .push(asks!(quiet_octets, months => |f, t| f.try_read_i32(t)));
-    f.reads
-        .push(asks!(by_value_str => |f, t, k| f.read_value(t, |n| k(json!({ "months": n })))));
-    f.reads
-        .push(asks!(by_value_octets => |f, t, k| f.read_value(t, |n| k(json!({ "months": n })))));
-    f.reads
-        .push(asks!(quiet_by_value_str => |f, t, k| f.try_read_value(
+    f.reads.push(
+        asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t, |n| k(json!({ "months": n }))))
+            ,
+    );
+    f.reads.push(
+        asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t, |n| k(json!({ "months": n }))))
+            ,
+    );
+    f.reads.push(
+        asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(
             t, |n| k(json!({ "months": n }))
-        )));
-    f.reads
-        .push(asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(
+        )),
+    );
+    f.reads.push(
+        asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k| f.try_read_value(
             t, |n| k(json!({ "months": n }))
-        )));
+        )),
+    );
     f.reads
         .push(asks!(read_str, period_fields => |f, t| Period::from_str(t)).standard_only());
     let write: WriteEntry<PeriodFormat, Period> = asks!(write | f, v, s | f.write(s, *v));
@@ -1429,17 +1508,21 @@ fn epoch_seconds() -> Box<dyn Asks> {
         b.build().expect("the options of a format make it again")
     });
     f.reads = reads!(count_fields);
-    f.reads
-        .push(asks!(by_value_str => |f, t, k| f.read_value(t, |n| k(count_fields(&n)))));
-    f.reads
-        .push(asks!(by_value_octets => |f, t, k| f.read_value(t, |n| k(count_fields(&n)))));
     f.reads.push(
-        asks!(quiet_by_value_str => |f, t, k| f.try_read_value(t, |n| {
+        asks!(by_value_str(Handed::ValueAlone) => |f, t, k| f.read_value(t, |n| k(count_fields(&n))))
+            ,
+    );
+    f.reads.push(
+        asks!(by_value_octets(Handed::ValueAlone) => |f, t, k| f.read_value(t, |n| k(count_fields(&n))))
+            ,
+    );
+    f.reads.push(
+        asks!(quiet_by_value_str(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, |n| {
             k(count_fields(&n))
         })),
     );
     f.reads.push(
-        asks!(quiet_by_value_octets => |f, t, k| f.try_read_value(t, |n| {
+        asks!(quiet_by_value_octets(Handed::ValueAlone) => |f, t, k| f.try_read_value(t, |n| {
             k(count_fields(&n))
         })),
     );

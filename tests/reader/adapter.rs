@@ -56,8 +56,12 @@ pub struct Said {
     pub count: Option<u64>,
     /// The bound, as the hub would state it: a number, or a text.
     pub bound: Option<Json>,
-    /// Each other figure the refusal carries, by its field's name.
+    /// Each figure the refusal takes from the value, by its field's name, which the adapter's
+    /// `value_figures` computes from the case.
     pub figures: BTreeMap<String, Json>,
+    /// Each figure above spelt as the error's fields hold it, as a bound in another unit: held
+    /// through the figure it spells, and exempt where the words hold it whole.
+    pub spellings: BTreeMap<String, Json>,
 }
 
 impl Said {
@@ -70,6 +74,7 @@ impl Said {
             count: None,
             bound: None,
             figures: BTreeMap::new(),
+            spellings: BTreeMap::new(),
         }
     }
 
@@ -90,6 +95,11 @@ impl Said {
 
     pub fn figure(mut self, name: &str, figure: Json) -> Said {
         self.figures.insert(name.to_string(), figure);
+        self
+    }
+
+    pub fn spelling(mut self, name: &str, figure: Json) -> Said {
+        self.spellings.insert(name.to_string(), figure);
         self
     }
 }
@@ -156,9 +166,25 @@ impl Port {
     }
 
     /// The figures a refusal's judgement compares.
-    pub fn figures(&self) -> (Kind, &str, Option<usize>, Option<u64>, Option<&Json>) {
+    pub fn figures(
+        &self,
+    ) -> (
+        Kind,
+        &str,
+        Option<usize>,
+        Option<u64>,
+        Option<&Json>,
+        &BTreeMap<String, Json>,
+    ) {
         let s = &self.said;
-        (s.kind, s.name.as_str(), s.index, s.count, s.bound.as_ref())
+        (
+            s.kind,
+            s.name.as_str(),
+            s.index,
+            s.count,
+            s.bound.as_ref(),
+            &s.figures,
+        )
     }
 }
 
@@ -351,7 +377,61 @@ pub struct ReadEntry<F, V> {
     /// Whether it reads by the standard's reading alone, as a value's `FromStr`: it is asked of the
     /// format of no option alone.
     pub standard_only: bool,
+    /// What a read by a value function hands the function, which the adapter states of each.
+    pub handed: Option<Handed>,
     pub call: ReadCall<F, V>,
+}
+
+/// What a read by a value function hands the function besides the value's parts. Every such read
+/// states it; one that states nothing is a fault the run names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// The value's parts alone.
+    ValueAlone,
+    /// The value's parts and the text the read was given, by identity: the same slice, of the
+    /// same place and length, and no copy. A Rust read is given a slice, so the range asked is
+    /// the slice, and is held with it.
+    Text,
+}
+
+/// The key of a value function's call that holds what it was handed of the text.
+pub const HANDED_TEXT: &str = "handed the text";
+
+/// What the reader says of a text a value function was handed: the text given, or another.
+pub const THE_TEXT_GIVEN: &str = "the text given";
+
+/// The parts a value function was handed with the text it was handed, as an adapter of a read
+/// that states `Handed::Text` gives them to the reader's function.
+pub fn handing(parts: Json, text: &[u8]) -> Json {
+    let mut call = serde_json::Map::new();
+    call.insert("parts".into(), parts);
+    call.insert(
+        HANDED_TEXT.into(),
+        serde_json::json!([text.as_ptr() as usize as u64, text.len() as u64]),
+    );
+    Json::Object(call)
+}
+
+/// Each call of a value function with what it was handed of the text told against the text the
+/// read was given: the text given, or another.
+fn told(calls: Vec<Json>, given: &[u8]) -> Vec<Json> {
+    calls
+        .into_iter()
+        .map(|mut call| {
+            if let Some(handed) = call.get_mut(HANDED_TEXT) {
+                let at = [given.as_ptr() as usize as u64, given.len() as u64];
+                let same = handed.as_array().is_some_and(|h| {
+                    h.len() == 2 && h[0].as_u64() == Some(at[0]) && h[1].as_u64() == Some(at[1])
+                });
+                *handed = Json::from(if same {
+                    THE_TEXT_GIVEN
+                } else {
+                    "another text than the one given"
+                });
+            }
+            call
+        })
+        .collect()
 }
 
 impl<F: 'static, V: 'static> ReadEntry<F, V> {
@@ -369,8 +449,15 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             gives_value: false,
             gives,
             standard_only: false,
+            handed: None,
             call,
         }
+    }
+
+    /// What its value function is handed besides the value's parts.
+    pub fn handing(mut self, handed: Handed) -> Self {
+        self.handed = Some(handed);
+        self
     }
 
     /// A read that returns its refusal as an error, of a text.
@@ -555,6 +642,7 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
     /// states them, and answers what it answered.
     pub fn by_value_str<E: PortError>(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &str, &mut dyn FnMut(Json) -> u64) -> Result<u64, E>,
     ) -> Self {
         Self::new(
@@ -562,15 +650,17 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Str,
             Gives::ByValue,
             Box::new(move |f, given| match given {
-                Given::Str(t) => (by_value(|k| call(f, t, k)), None),
+                Given::Str(t) => (by_value(|k| call(f, t, k), t.as_bytes()), None),
                 Given::Octets(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// The same, of octets.
     pub fn by_value_octets<E: PortError>(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &[u8], &mut dyn FnMut(Json) -> u64) -> Result<u64, E>,
     ) -> Self {
         Self::new(
@@ -578,10 +668,11 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Octets,
             Gives::ByValue,
             Box::new(move |f, given| match given {
-                Given::Octets(t) => (by_value(|k| call(f, t, k)), None),
+                Given::Octets(t) => (by_value(|k| call(f, t, k), t), None),
                 Given::Str(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// A read of the text as given that answers nothing where it refuses, of a text.
@@ -619,6 +710,7 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
     /// A read by a value function that answers nothing where it refuses, of a text.
     pub fn quiet_by_value_str(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &str, &mut dyn FnMut(Json) -> u64) -> Option<u64>,
     ) -> Self {
         Self::new(
@@ -626,15 +718,17 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Str,
             Gives::QuietByValue,
             Box::new(move |f, given| match given {
-                Given::Str(t) => (quiet_by_value(|k| call(f, t, k)), None),
+                Given::Str(t) => (quiet_by_value(|k| call(f, t, k), t.as_bytes()), None),
                 Given::Octets(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// The same, of octets.
     pub fn quiet_by_value_octets(
         name: &'static str,
+        handed: Handed,
         call: fn(&F, &[u8], &mut dyn FnMut(Json) -> u64) -> Option<u64>,
     ) -> Self {
         Self::new(
@@ -642,10 +736,11 @@ impl<F: 'static, V: 'static> ReadEntry<F, V> {
             Takes::Octets,
             Gives::QuietByValue,
             Box::new(move |f, given| match given {
-                Given::Octets(t) => (quiet_by_value(|k| call(f, t, k)), None),
+                Given::Octets(t) => (quiet_by_value(|k| call(f, t, k), t), None),
                 Given::Str(_) => (Answer::Absent, None),
             }),
         )
+        .handing(handed)
     }
 
     /// Read by the standard's reading alone, whatever the format: asked of the format of no
@@ -687,6 +782,7 @@ pub const TOKEN: u64 = 0x005E_ED0F_FACE;
 
 fn by_value<E: PortError>(
     call: impl FnOnce(&mut dyn FnMut(Json) -> u64) -> Result<u64, E>,
+    given: &[u8],
 ) -> Answer {
     let mut calls = Vec::new();
     let mut function = |parts: Json| {
@@ -696,18 +792,24 @@ fn by_value<E: PortError>(
     let answer = call(&mut function).map_err(|e| Port::of(&e));
     Answer::Called {
         answer: Some(answer),
-        calls,
+        calls: told(calls, given),
     }
 }
 
-fn quiet_by_value(call: impl FnOnce(&mut dyn FnMut(Json) -> u64) -> Option<u64>) -> Answer {
+fn quiet_by_value(
+    call: impl FnOnce(&mut dyn FnMut(Json) -> u64) -> Option<u64>,
+    given: &[u8],
+) -> Answer {
     let mut calls = Vec::new();
     let mut function = |parts: Json| {
         calls.push(parts);
         TOKEN + calls.len() as u64 - 1
     };
     let answer = call(&mut function).map(Ok);
-    Answer::Called { answer, calls }
+    Answer::Called {
+        answer,
+        calls: told(calls, given),
+    }
 }
 
 fn borrowed(read: Option<&[u8]>, given: &[u8]) -> Answer {
@@ -833,6 +935,8 @@ pub struct WriteText<F> {
     /// Whether the write and the check are asked of a slice of a larger text.
     pub ranged: bool,
     pub check_ranged: bool,
+    /// What the index of its refusal counts in the text written.
+    pub unit: Unit,
 }
 
 impl<F: 'static> WriteText<F> {
@@ -846,7 +950,14 @@ impl<F: 'static> WriteText<F> {
             check: None,
             ranged: true,
             check_ranged: true,
+            unit: Unit::Octets,
         }
+    }
+
+    /// Its refusal's index counted in `unit`.
+    pub fn counting(mut self, unit: Unit) -> Self {
+        self.unit = unit;
+        self
     }
 
     pub fn checked(mut self, name: &'static str, check: fn(&F, &str) -> bool) -> Self {
@@ -1027,6 +1138,10 @@ pub struct Adapter {
     pub debug_by_hand: Vec<(&'static str, &'static str)>,
     /// The port's own tests that hold what a note of the run leaves, by the note's words.
     pub port_tests: Vec<(&'static str, &'static str)>,
+    /// Of each type of the crate a read answers, each of its public functions and constants:
+    /// asked, as the value's fields ask it, or unasked, with why. The reader holds the list to the
+    /// type's source both ways, and the run lists each unasked under `NOT HELD`.
+    pub value_members: Vec<(&'static str, &'static [(&'static str, Member)])>,
 }
 
 impl Adapter {
@@ -1040,6 +1155,15 @@ impl Adapter {
     pub fn declares(&self, capability: &str) -> bool {
         self.declared.iter().any(|(n, _)| *n == capability)
     }
+}
+
+/// A public function or constant of a type a read answers, as the adapter states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Member {
+    /// Asked by the adapter's fields of the value, so that each case's value holds its answer.
+    Asked,
+    /// Not asked, with why.
+    Unasked(&'static str),
 }
 
 /// The refusal of a function that refuses nothing, which no value is.
@@ -1155,9 +1279,9 @@ macro_rules! asks {
     ($ctor:ident => |$f:ident, $t:ident| $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
         $crate::reader::adapter::ReadEntry::$ctor(stringify!($m), |$f, $t| $r.$m($($a)*) $($rest)*)
     };
-    ($ctor:ident => |$f:ident, $t:ident, $k:ident| $r:ident . $m:ident ( $($a:tt)* )
-        $($rest:tt)*) => {
+    ($ctor:ident ($handed:expr) => |$f:ident, $t:ident, $k:ident|
+        $r:ident . $m:ident ( $($a:tt)* ) $($rest:tt)*) => {
         $crate::reader::adapter::ReadEntry::$ctor(
-            stringify!($m), |$f, $t, $k| $r.$m($($a)*) $($rest)*)
+            stringify!($m), $handed, |$f, $t, $k| $r.$m($($a)*) $($rest)*)
     };
 }
