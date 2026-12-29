@@ -322,7 +322,9 @@ is known, and a 0 that the host's value cannot tell from the unknown offset is t
 
 A refusal is a `DateTimeParserError`, of a date, a time and a date-time, or a `SpanParserError`, of
 a duration and a period: what every read and write of a format answers when it refuses. Its kinds
-are those of the Java's refusals, one variant each:
+are the refusals the hub's `docs/surface.md` lists under A refusal: a text that is no value, a value
+or a length that the options refuse, a text past a limit, and a value that has no text. The refusal
+by an option is three variants, by the figure it holds:
 
 | Variant | What it is | Who gives it |
 |---|---|---|
