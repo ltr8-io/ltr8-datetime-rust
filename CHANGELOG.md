@@ -32,7 +32,8 @@ Added:
   handed to a function; of a duration `read_i64`, its nanoseconds, and of a period `read_i32`, its
   months; `try_read`, `try_read_str`, `try_read_value`, `try_read_i64` and `try_read_i32`, which
   answer `None` and make no error; and `is_valid`. Each takes a `str` or octets, and a range is a
-  slice.
+  slice. `read` of a text refused for its length counts the text's code points, for the error's
+  count; `try_read` and `is_valid` count none.
 - The writes `write`, of a value, `write_parts`, of its parts, and `write_str`, of a text as given,
   into a `String` or a `Vec<u8>`, and `is_writable`, `is_writable_parts` and `is_writable_str`.
   `Sink` is the sealed trait of the two sinks.
@@ -60,11 +61,8 @@ Changed:
   of the text it would append. `DurationFormat::STANDARD` refuses no duration, since the longest
   text is 27 code points; a format of a `max_length` of 3 refuses to write `P1D`, whose text is
   `PT24H`. `Display` is held to no option.
-- A format given its default `max_length`, or a `min_length` of 0, is equal to one given none.
 - A refusal's message names the bound: "the text is 65 code points, longer than max_length, 64",
   "the value is before min, 2026-01-01".
-- `read` of a text refused for its length counts the text's code points, for the error's count;
-  `try_read` and `is_valid` count none.
 
 ## 1.0.0 - 2026-12-17
 
