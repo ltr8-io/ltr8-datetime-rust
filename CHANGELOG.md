@@ -8,9 +8,6 @@ port; its patch is this port's own.
 The parsers are replaced by formats, each one value that reads a type and writes it under the same
 options (Refs ltr8-io/ltr8-io-standards#99). Each break below is against 1.0.0.
 
-The tests read the hub's suite at version 3 of the case format, through the reader the Rust ports
-share. The published crate is unchanged by it.
-
 Removed:
 
 - `DateParser`, `OffsetTimeParser`, `OffsetDateTimeParser`, `DurationParser` and `PeriodParser`,
@@ -68,10 +65,6 @@ Changed:
   "the value is before min, 2026-01-01".
 - `read` of a text refused for its length counts the text's code points, for the error's count;
   `try_read` and `is_valid` count none.
-- The suite is read at ltr8-io/ltr8-datetime's `53db188`, of 6,815 cases in 33 files, and 6,759
-  are run. The port declares `FRACTION` lacking too, the write of an instant with a fraction of a
-  second, since a count is an `i64`; the 56 skipped are its 15 and `lone_surrogates` 27, `YEAR` 8,
-  `MAGNITUDE` 4 and `MONTHS_RANGE` 2, of the capabilities 1.0.0 declared.
 
 ## 1.0.0 - 2026-12-17
 
