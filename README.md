@@ -25,7 +25,7 @@ Or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-ltr8-datetime = "1.0"
+ltr8-datetime = "1.1"
 ```
 
 ## Use
