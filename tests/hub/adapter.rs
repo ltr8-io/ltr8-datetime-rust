@@ -1429,13 +1429,17 @@ fn period() -> Box<dyn Asks> {
     f.write_text = Some(asks!(check text, text => |f, t| f.is_writable_str(t)));
     f.refusals = refusals("SpanParserError");
     f.option_figure = period_figure;
+    // The README states MONTHS_RANGE as a range of two ends, -2^31 to 2^31 - 1, and the sign of
+    // the text says which end a period past it passed: the bound is i32::MIN of a negative text
+    // and i32::MAX of any other. The library has no constant of the range but the i32 a Period
+    // holds, whose ends are the ones its refusal carries.
     f.limit_bound = Some(|limit, case| {
         let negative = case.input_str().is_some_and(|t| t.starts_with('-'))
             || case
                 .octets
                 .as_ref()
                 .is_some_and(|o| o.first() == Some(&b'-'));
-        (limit == "MONTHS_RANGE" && negative).then(|| json!(i32::MIN))
+        (limit == "MONTHS_RANGE").then(|| json!(if negative { i32::MIN } else { i32::MAX }))
     });
     f.unasked = made_members(&[
         "builder",
